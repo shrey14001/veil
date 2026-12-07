@@ -12,6 +12,9 @@
   const SUPPORTED = /\.(csv|tsv|xlsx|xls|xlsm|txt|md|json|docx|pdf)$/i;
   let settings = { enabled: true, alwaysReview: false };
   let healthy = false;
+  let orphaned = false; // the extension was reloaded/updated while this page stayed open
+  let healthTimer = 0;
+  const RELOADED = "Veil was updated or reloaded. <b>Refresh this page</b> to keep using it; until then nothing is sent.";
   let bypass = false;
   const tokenMap = new Map(); // canonical token -> real value (null = unknown token)
   const tokenText = new WeakMap(); // text node -> the tokenised text the site wrote
@@ -19,7 +22,28 @@
   let turn = null; // the in-flight turn: {id, original, sent, t_start, counts, files}
 
   // ---------------------------------------------------------------- plumbing
-  const bg = (type, data = {}) => new Promise(res => chrome.runtime.sendMessage({ type, site: site.key, ...data }, r => res(r || { error: chrome.runtime.lastError?.message || "no response" })));
+  const invalidated = e => /context invalidated/i.test(String(e && e.message || e));
+  const bg = (type, data = {}) => new Promise(res => {
+    if (orphaned || !chrome.runtime?.id) return res(orphan());
+    try {
+      chrome.runtime.sendMessage({ type, site: site.key, ...data }, r => {
+        const err = chrome.runtime.lastError?.message;
+        res(err && invalidated(err) ? orphan() : r || { error: err || "no response" });
+      });
+    } catch (e) {
+      res(invalidated(e) ? orphan() : { error: String(e) });
+    }
+  });
+  // After an extension reload Chrome keeps this old script running but cut off from the extension.
+  // Stay fail-closed (healthy = false blocks every send and upload), stop polling, and say what to do.
+  function orphan() {
+    if (!orphaned) {
+      orphaned = true; healthy = false;
+      clearInterval(healthTimer);
+      try { pill(); toast(RELOADED, true, 15000); } catch { /* page not ready yet */ }
+    }
+    return { error: "extension reloaded: refresh the page" };
+  }
   const toMain = msg => window.postMessage({ __veil: "to-main", ...msg }, location.origin);
   const canon = (type, num) => `${type.toUpperCase()}_${String(parseInt(num, 10)).padStart(3, "0")}`;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -69,6 +93,7 @@
     const r = ui();
     const dot = r.getElementById("dot"), pt = r.getElementById("pt");
     if (!settings.enabled) { dot.style.background = "#999"; pt.textContent = "Veil off"; }
+    else if (orphaned) { dot.style.background = "#a3261d"; pt.textContent = "Veil was reloaded — refresh this page (sending blocked)"; }
     else if (!healthy) { dot.style.background = "#a3261d"; pt.textContent = "Veil: companion offline — sending blocked"; }
     else { dot.style.background = "#2c8a5a"; pt.textContent = `Veil protecting ${site.label}`; }
   }
@@ -160,7 +185,7 @@
   // Redact with optional review. Returns {text, counts, entities} or null if the user cancelled / we must block.
   async function redactWithReview(text, title) {
     if (!healthy) await refreshHealth();
-    if (!healthy) { toast("Veil companion is offline, so nothing was sent. Start it with <b>make serve</b>, or turn Veil off from the toolbar.", true, 7000); return null; }
+    if (!healthy) { toast(orphaned ? RELOADED : "Veil companion is offline, so nothing was sent. Start it with <b>make serve</b>, or turn Veil off from the toolbar.", true, 7000); return null; }
     let r = await bg("redact", { text });
     if (r.error) { toast("Veil could not redact this text, so it was not sent: " + esc(r.error), true, 7000); return null; }
     if (settings.alwaysReview || r.uncertain > 0) {
@@ -225,7 +250,7 @@
 
   async function processFiles(files) {
     if (!healthy) await refreshHealth();
-    if (!healthy) { toast("Veil companion is offline, so the file was not attached.", true, 7000); return null; }
+    if (!healthy) { toast(orphaned ? RELOADED : "Veil companion is offline, so the file was not attached.", true, 7000); return null; }
     const out = [], reports = [], unsupported = [];
     for (const f of files) {
       if (!SUPPORTED.test(f.name)) { unsupported.push(f); continue; }
@@ -367,7 +392,7 @@
     if (!r || r.error || !r.map) {
       // lookup failed (companion offline, worker asleep): don't remember these as unknown, try again shortly
       want.forEach(t => missing.add(t));
-      setTimeout(() => scan(document.body), 2000);
+      if (!orphaned) setTimeout(() => scan(document.body), 2000);
       return;
     }
     for (const t of want) tokenMap.set(t, r.map[t] ?? null);
@@ -459,5 +484,5 @@
   };
   refreshHealth().then(() => toMain({ type: "enabled", enabled: settings.enabled }));
   if (document.body) boot(); else document.addEventListener("DOMContentLoaded", boot);
-  setInterval(refreshHealth, 15000);
+  if (!orphaned) healthTimer = setInterval(refreshHealth, 15000);
 })();

@@ -229,3 +229,28 @@ def test_network_audit_saw_no_raw_pii_and_logs_written(browser):
     sess = httpx.get(COMPANION + f"/api/logs/session/{r['hits'][0]['session_id']}").json()
     blob = json.dumps(sess)
     assert "Ramesh" not in blob and "98765" not in blob and "PERSON_" in blob
+
+
+def test_extension_reloaded_while_page_open_fails_closed(browser):
+    """After an extension reload the page keeps the old, disconnected content script. It must not throw
+    'Extension context invalidated' and must not let anything through. Runs last: it reloads the extension."""
+    ctx, page, sw = browser
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+    before = len(received("conversation"))
+    try:
+        sw.evaluate("() => chrome.runtime.reload()")
+    except Exception:
+        pass  # the worker goes away mid-call
+    time.sleep(2.0)
+    page.click("#prompt-textarea")
+    page.keyboard.type("Call Ramesh Iyer on 98765 43210 today.")
+    page.keyboard.press("Enter")
+    status = page.evaluate("""() => fetch('/backend-api/conversation', {method: 'POST', headers: {'content-type': 'application/json'},
+        body: JSON.stringify({messages: [{content: {parts: ['Call Ramesh Iyer on 98765 43210']}}]})}).then(r => r.status, () => 'blocked')""")
+    time.sleep(2.5)
+    rows = received("conversation")[before:]
+    assert all("Ramesh" not in r["body"] and "98765" not in r["body"] for r in rows), "raw PII sent after reload"
+    assert status == "blocked" or not rows
+    assert not [e for e in errors if "context invalidated" in e.lower()], errors

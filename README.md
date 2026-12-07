@@ -112,8 +112,8 @@ Leaks raise `veil.LeakError` before the request leaves the process.
 ## Tests
 
 ```bash
-make test         # 96 unit, leakage, policy and Gemini-path tests, no network or key needed
-make test-e2e     # 18 Playwright tests: extension on MockChat + MockClaude (run `.venv/bin/python -m playwright install chromium` once)
+make test         # 98 unit, leakage, policy and Gemini-path tests, no network or key needed
+make test-e2e     # 19 Playwright tests: extension on MockChat + MockClaude (run `.venv/bin/python -m playwright install chromium` once)
 make leak-test    # just the proofs that no raw PII leaves the boundary
 ```
 
