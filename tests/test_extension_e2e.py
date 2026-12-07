@@ -40,6 +40,8 @@ def _wait(url, secs=40):
 
 @pytest.fixture(scope="module")
 def servers(tmp_path_factory):
+    # Chrome loads inject.bundle.js, not inject.js: test what would actually ship
+    subprocess.run([sys.executable, str(EXT / "build.py")], check=True, cwd=ROOT)
     procs = []
     if not _up(COMPANION + "/v1/health"):
         env = {**os.environ, "VEIL_HOME": str(tmp_path_factory.mktemp("veilhome")), "VEIL_LOG_BACKEND": "sqlite"}
@@ -175,6 +177,25 @@ def test_backstop_redacts_requests_that_bypass_the_composer(browser):
         body: JSON.stringify({model: 'gpt-mock', messages: [{author: {role: 'user'}, content: {content_type: 'text', parts: ['edited: Ramesh Iyer 98765 43210']}}]})}).then(r => r.text())""")
     body = received("conversation")[n]["body"]
     assert "Ramesh" not in body and "98765" not in body and "PERSON_" in body
+
+
+def test_editors_keep_tokens_and_other_writes_are_guarded(browser):
+    """ChatGPT's writing blocks are editors: real values written into them would be sent back on the next edit.
+    Veil leaves editors tokenised, and checks every other write request to the site against the vault."""
+    ctx, page, sw = browser
+    page.evaluate("""() => { const m = document.querySelector('[data-message-author-role=assistant]');
+        m.insertAdjacentHTML('beforeend', '<p id=plain>Call PERSON_001</p>' +
+          '<div class="ProseMirror" contenteditable="true" id=editor><p>Dear PERSON_001,</p></div>'); }""")
+    page.wait_for_function("() => !document.querySelector('#plain').innerText.includes('PERSON_')", timeout=10000)
+    assert "PERSON_001" in page.inner_text("#editor")
+    n = len(received("draft"))
+    page.evaluate("""() => fetch('/backend-api/drafts', {method: 'POST', headers: {'content-type': 'application/json'},
+        body: JSON.stringify({doc: {content: 'Dear Ramesh Iyer, call 98765 43210'}, id: 'abc'})}).then(r => r.text())""")
+    page.evaluate("""() => fetch('/backend-api/drafts', {method: 'POST', body: JSON.stringify({doc: 'no identifiers'})})""")
+    time.sleep(1)
+    dirty, clean = [r["body"] for r in received("draft")[n:]]
+    assert "Ramesh" not in dirty and "98765" not in dirty and "PERSON_" in dirty and '"id": "abc"' in dirty.replace('":"', '": "')
+    assert clean == '{"doc":"no identifiers"}'
 
 
 def test_eager_upload_of_redacted_file_is_not_blocked(browser, ground_truth):

@@ -391,10 +391,17 @@
   // on the joined text of a "run" (consecutive text nodes inside the same block: paragraph, cell, list item)
   // and the replacement is written back over the nodes the token spans.
   const BLOCK = "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,blockquote,dt,dd,figcaption,caption,div";
+  // Never write real values into an editor. ChatGPT's "Writing" blocks are ProseMirror editors: the editor
+  // reads our DOM change into its document and sends it back on the next edit or follow-up. Text there keeps
+  // its tokens; the network backstop and audit catch anything that still tries to leave.
+  const EDITOR = '.ProseMirror, .cm-editor, [contenteditable]:not([contenteditable="false"]), textarea, input';
   function runsOf(scope) {
     const runs = [];
     let run = null, block = null;
-    const w = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    if (scope.closest && scope.closest(EDITOR)) return runs;
+    const w = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
+      acceptNode: t => (t.parentElement && t.parentElement.closest(EDITOR) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
     let n;
     while ((n = w.nextNode())) {
       const b = n.parentElement && n.parentElement.closest(BLOCK);
@@ -509,6 +516,11 @@
       }
       if (changed) toast(`Veil backstop caught ${changed} item(s) on the way out.`);
       toMain({ type: "redactSlotsResult", id: d.id, texts: out });
+    } else if (d.type === "guardText") {
+      // Backstop for the site's other write requests (drafts, edits, writing blocks): is a raw vault value inside?
+      const r = await bg("guard", { text: d.text });
+      toMain({ type: "guardTextResult", id: d.id, error: r && r.error, passed: !!(r && r.passed),
+               types: ((r && r.findings) || []).map(f => f.type) });
     } else if (d.type === "wire") {
       // the exact (already tokenised) chat payload, for the "what the site received" view
       if (turn) { turn.wire = d.text; turn.model = d.model; }

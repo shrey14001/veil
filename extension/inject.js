@@ -20,7 +20,7 @@
       toContent({ type: "uploadsApproved", id: d.id });
     }
     if (d.type === "enabled") enabled = d.enabled;
-    if (d.type === "redactSlotsResult" && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
+    if ((d.type === "redactSlotsResult" || d.type === "guardTextResult") && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
   });
   const redactSlots = texts => new Promise((resolve, reject) => {
     const id = ++seq;
@@ -29,8 +29,40 @@
     setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("Veil backstop timed out")); } }, 20000);
   });
 
+  const guardText = text => new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, d => (d.error ? reject(new Error(d.error)) : resolve(d)));
+    toContent({ type: "guardText", id, text });
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("Veil backstop timed out")); } }, 20000);
+  });
+  const WRITE = new Set(["POST", "PUT", "PATCH"]);
+  const sameSite = url => { try { return new URL(url, location.href).host === location.host; } catch { return false; } };
+
+  // Every other write request to the site (drafts, message edits, writing-block saves, feedback) is checked
+  // against the vault. Clean bodies pass unchanged; a body carrying a raw value has its strings redacted,
+  // and one that cannot be redacted (not JSON) is not sent.
+  async function guardOther(url, method, body) {
+    if (body.length < 3) return body;
+    const r = await guardText(body); // throws -> not sent
+    if (r.passed) return body;
+    let json;
+    try { json = JSON.parse(body); } catch { throw new Error(`raw ${r.types.join(", ")} in a request Veil cannot redact`); }
+    const slots = [];
+    (function walk(o) {
+      if (Array.isArray(o)) o.forEach((v, i) => (typeof v === "string" ? v.length > 2 && slots.push([o, i]) : walk(v)));
+      else if (o && typeof o === "object") for (const k of Object.keys(o)) { const v = o[k]; typeof v === "string" ? v.length > 2 && slots.push([o, k]) : walk(v); }
+    })(json);
+    const red = await redactSlots(slots.map(([o, k]) => o[k]));
+    slots.forEach(([o, k], i) => { o[k] = red[i]; });
+    const out = JSON.stringify(json);
+    const again = await guardText(out);
+    if (!again.passed) throw new Error(`raw ${again.types.join(", ")} still present after redaction`);
+    return out;
+  }
+
   async function guardBody(url, method, body) {
-    if (!enabled || typeof body !== "string" || !site.isChatRequest(url, method)) return body;
+    if (!enabled || typeof body !== "string") return body;
+    if (!site.isChatRequest(url, method)) return WRITE.has(method) && sameSite(url) ? guardOther(url, method, body) : body;
     let json;
     try { json = JSON.parse(body); } catch { return body; }
     const slots = site.textSlots(json);
@@ -71,7 +103,7 @@
       }
       if (enabled && init && typeof init.body === "string") {
         init = { ...init, body: await guardBody(url, method, init.body) };
-      } else if (enabled && input instanceof Request && site.isChatRequest(url, method)) {
+      } else if (enabled && input instanceof Request && WRITE.has(method) && (site.isChatRequest(url, method) || sameSite(url))) {
         const text = await input.clone().text();
         const body = await guardBody(url, method, text);
         input = new Request(input, { body });
@@ -95,7 +127,7 @@
       this.abort();
       return;
     }
-    if (enabled && typeof body === "string" && site.isChatRequest(meta.url, meta.method)) {
+    if (enabled && typeof body === "string" && WRITE.has(meta.method) && (site.isChatRequest(meta.url, meta.method) || sameSite(meta.url))) {
       guardBody(meta.url, meta.method, body).then(b => XS.call(this, b), () => this.abort());
       return;
     }

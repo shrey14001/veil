@@ -149,3 +149,14 @@ def test_known_first_name_does_not_split_a_new_full_name(tmp_path):
     new_tok = next(e.token for e in r.entities if e.type == "PERSON")
     assert new_tok not in known
     assert s.rehydrate_text(r.text).text.startswith("Customer Name: Rohan Sharma")
+
+
+def test_known_two_word_name_inside_a_three_word_name(tmp_path):
+    """'Priya Nair' is known; 'Priya Nair Sharma' is someone else. Every part of the longer name is redacted,
+    whether the detectors report it whole or as overlapping pieces ('Priya Nair' + 'Nair Sharma')."""
+    s = veil.Session(vault_path=tmp_path / "v.db", sink=JsonlSink(tmp_path / "l"))
+    s.redact_text("Customer Priya Nair paid on time.")
+    for text in ["Dear Priya Nair Sharma, call +91-98111-22333", "Hi Priya Nair Sharma, your policy was updated",
+                 "Rohan Mysore Sharma paid"]:
+        out = s.redact_text(text).text
+        assert not any(w in out for w in ("Priya", "Nair", "Sharma", "Rohan", "Mysore")), out

@@ -76,6 +76,12 @@ async def conversation(req: Request):
     return StreamingResponse(stream(), media_type="text/event-stream")
 
 
+@app.post("/backend-api/drafts")
+async def drafts(req: Request):
+    RECEIVED.append({"kind": "draft", "body": (await req.body()).decode(errors="replace")})
+    return {"ok": True}
+
+
 @app.get("/mock/received")
 def received():
     return JSONResponse(RECEIVED)

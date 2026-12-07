@@ -82,6 +82,7 @@ async function handle(msg, sender) {
       fd.append("extra", JSON.stringify(msg.extra || []));
       return companion("/v1/redact-file", { method: "POST", body: fd });
     }
+    case "guard": return post("/v1/guard", { site: msg.site, text: msg.text });
     case "tokens": return post("/v1/tokens", { tokens: msg.tokens, site: msg.site });
     case "rehydrate": return post("/v1/rehydrate", { text: msg.text, site: msg.site });
     case "rehydrateFile": {

@@ -159,6 +159,9 @@ class Redactor:
                  and (c.source in ("known", "user") or pol.enabled(c.type))]
         # A name inside a longer name is part of it: "Rohan" (a known customer's first name) must not win over
         # "Rohan Sharma" and leave "Sharma" in the clear. The longer span is registered and linked on its merits.
+        # Overlapping name spans are one name: "Priya Nair" (known) and "Nair Sharma" (NER) -> "Priya Nair Sharma".
+        # Without merging, one of them wins and the rest of the name is sent in the clear.
+        cands = self._merge_people(text, cands)
         people = [c for c in cands if c.type == "PERSON"]
         cands = [c for c in cands if not (c.type == "PERSON" and any(
             p is not c and p.start <= c.start and c.end <= p.end and (p.end - p.start) > (c.end - c.start)
@@ -175,6 +178,21 @@ class Redactor:
             chosen.append(e)
         chosen.sort(key=lambda e: e.start)
         return chosen
+
+    @staticmethod
+    def _merge_people(text: str, cands: list[Entity]) -> list[Entity]:
+        people = sorted((c for c in cands if c.type == "PERSON"), key=lambda c: c.start)
+        merged: list[Entity] = []
+        for c in people:
+            last = merged[-1] if merged else None
+            if last and c.start < last.end and c.end > last.end:  # overlap that extends the name
+                start, end = last.start, c.end
+                merged[-1] = Entity("PERSON", start, end, text[start:end], max(last.confidence, c.confidence),
+                                    "heuristic", note="merged overlapping name spans")
+            else:
+                merged.append(c)
+        extra = [m for m in merged if m not in people]
+        return cands + extra
 
     def redact_text(self, text: str, use_ner: bool | None = None, context_tokens=()) -> RedactionResult:
         if not text or not isinstance(text, str):

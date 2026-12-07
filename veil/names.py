@@ -78,7 +78,8 @@ _CUE_NAME = re.compile(
 )
 
 
-_GAZ_NAME = re.compile(r"\b([A-Z][a-z]{2,})(?:\s+[A-Z]\.)?\s+(?:D'|O')?[A-Z][a-z']{1,}\b")
+# Given name + surname, optionally a middle name ("Priya Nair Sharma"); the third word stays on the same line.
+_GAZ_NAME = re.compile(r"\b([A-Z][a-z]{2,})(?:\s+[A-Z]\.)?\s+(?:D'|O')?[A-Z][a-z']{1,}(?:[ \t]+(?:D'|O')?[A-Z][a-z']{1,})?\b")
 
 
 def detect_people(text: str, use_ner: bool = True, policy=None) -> list[Entity]:
@@ -97,9 +98,20 @@ def detect_people(text: str, use_ner: bool = True, policy=None) -> list[Entity]:
     for m in _CUE_NAME.finditer(text):
         if plausible(m.group(1)):
             out.append(Entity("PERSON", m.start(1), m.end(1), m.group(1), 0.7, "heuristic", note="context cue"))
-    for m in _GAZ_NAME.finditer(text):
-        if m.group(1).lower() in first_names and plausible(m.group()):
-            out.append(Entity("PERSON", m.start(), m.end(), m.group(), 0.82, "heuristic", note="given-name gazetteer"))
+    d = pol.dictionaries
+    pos = 0
+    while (m := _GAZ_NAME.search(text, pos)):
+        if m.group(1).lower() not in first_names:
+            pos = m.end(1)  # "Dear Priya Nair": retry from "Priya", don't skip past it
+            continue
+        pos = m.end()
+        span = m.group()
+        words = span.split()
+        if len(words) == 3 and (words[2].lower() in d["stopwords"] or words[2].lower() in d["cities"]
+                                or words[2].lower() in d["states"] or words[2].lower() in ORG_SUFFIXES):
+            span = span[: span.rstrip().rfind(" ")].rstrip()  # "Ramesh Iyer Mumbai" -> "Ramesh Iyer"
+        if plausible(span):
+            out.append(Entity("PERSON", m.start(), m.start() + len(span), span, 0.82, "heuristic", note="given-name gazetteer"))
     if use_ner:
         for start, end, span, score in _backend(pol).people(text):
             # strip trailing possessive / honorific prefix
