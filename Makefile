@@ -1,7 +1,7 @@
 PY := .venv/bin/python
 Q ?= Who are the top 3 customers by overdue amount, and how do we contact them?
 
-.PHONY: setup serve test test-e2e leak-test bench demo-cli extension landing up down clean
+.PHONY: setup serve test test-e2e leak-test bench demo-cli demo-sdk extension landing up down clean
 
 ## One command: virtualenv, dependencies, NER model, sample data, extension bundle
 setup:
@@ -39,6 +39,10 @@ bench:
 ## SDK from the terminal: three views in your shell
 demo-cli:
 	$(PY) -m veil.cli ask data/customers.xlsx "$(Q)" --show-payload
+
+## SDK walkthrough in four acts (works offline; uses ANTHROPIC_API_KEY / GEMINI_API_KEY if set)
+demo-sdk:
+	$(PY) examples/sdk_demo.py
 
 ## Installable extension build: extension/ (load unpacked) + dist/veil-extension.zip
 extension:

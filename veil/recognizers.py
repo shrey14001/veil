@@ -276,18 +276,21 @@ class PhoneRecognizer(PatternRecognizer):
     def analyze(self, text):
         out = []
         for m in PHONE_RE.finditer(text):
-            g = m.group().strip()
+            g, start = m.group(), m.start()
+            if g.startswith("(") and ")" not in g:  # "(98201 44321)": the bracket wraps the number, it isn't an area code
+                g, start = g[1:], start + 1
+            g = g.strip()
             key = normalize_phone(g)
             if not key:
                 continue
-            ctx = self.near(text, m.start(), m.end())
+            ctx = self.near(text, start, start + len(g))
             if key.startswith("+"):
                 conf = 0.9
             elif len(key) == 10 and key[0] in "6789":
                 conf = 0.95 if ctx else 0.86
             else:  # landline
                 conf = 0.85 if ctx else 0.65
-            out.append(Entity("PHONE", m.start(), m.end(), g, conf, "regex", priority=self.priority))
+            out.append(Entity("PHONE", start, start + len(g), g, conf, "regex", priority=self.priority))
         return out
 
 

@@ -19,6 +19,13 @@ def test_name_spellings_normalise_to_one_key(raw):
     assert normalize_name(raw) == "ramesh iyer"
 
 
+def test_phone_in_brackets_keeps_the_bracket():
+    ents = [e for e in find_patterns("his wife (98201 44321) says") if e.type == "PHONE"]
+    assert [e.text for e in ents] == ["98201 44321"]
+    area = [e for e in find_patterns("office (022) 2345 6789") if e.type == "PHONE"]
+    assert area and area[0].text.startswith("(022)")
+
+
 def test_phone_not_confused_with_dates_amounts_ids():
     assert "PHONE" not in types("Paid 4,20,000 on 2024-03-15, loan LN-2023-000456, ref 123456789012")
 

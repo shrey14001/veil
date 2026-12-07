@@ -86,6 +86,9 @@ resp = client.messages.create(
 print(resp.content[0].text)    # real name back; the API only ever saw PERSON_001 / PHONE_001
 ```
 
+See it end to end: `make demo-sdk` (four short acts: wrap a client, `@session.protect`, the egress guard
+blocking a leak, the analyst agent on the sample spreadsheet; runs offline, or on Claude/Gemini when a key is set).
+
 * Tool calls: `tool_use` inputs are re-hydrated for your local tools, tool results are redacted on the way back.
   Tools that compute on tokenised data go in `token_space_tools={"run_python"}`.
 * OpenAI-style APIs (OpenAI, Gemini, Ollama, vLLM): `veil.wrap_openai_compatible(client, session)`. For Gemini
