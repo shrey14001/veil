@@ -187,7 +187,25 @@ def test_editors_keep_tokens_and_other_writes_are_guarded(browser):
         m.insertAdjacentHTML('beforeend', '<p id=plain>Call PERSON_001</p>' +
           '<div class="ProseMirror" contenteditable="true" id=editor><p>Dear PERSON_001,</p></div>'); }""")
     page.wait_for_function("() => !document.querySelector('#plain').innerText.includes('PERSON_')", timeout=10000)
-    assert "PERSON_001" in page.inner_text("#editor")
+    real = page.inner_text("#plain").replace("Call ", "")
+    # the editor keeps its token (hidden); a read-only copy beside it shows the real value
+    assert page.eval_on_selector("#editor", "e => e.textContent") == "Dear PERSON_001,"
+    page.wait_for_selector(".veil-mirror", timeout=5000)
+    assert page.inner_text(".veil-mirror").strip() == f"Dear {real}," and not page.is_visible("#editor")
+    page.click(".veil-mirror")  # edit: the real editor (tokens) takes over
+    assert page.is_visible("#editor") and page.inner_text("#editor").strip() == "Dear PERSON_001,"
+    page.click("#prompt-textarea")  # focus leaves: the real-value copy is back
+    page.wait_for_function("() => !document.querySelector('#editor').offsetParent", timeout=5000)
+    assert page.is_visible(".veil-mirror")
+    # an editor the site focuses as it appears (ChatGPT's newest writing block) gets its copy once focus leaves
+    page.evaluate("""() => { const m = document.querySelector('[data-message-author-role=assistant]');
+        m.insertAdjacentHTML('beforeend', '<div><div class="ProseMirror" contenteditable="true" id=ed2><p>Hi PERSON_001</p></div></div>');
+        document.querySelector('#ed2').focus(); }""")
+    time.sleep(1)
+    assert page.query_selector("#ed2 + .veil-mirror") is None
+    page.click("#prompt-textarea")
+    page.wait_for_selector("#ed2 + .veil-mirror", timeout=5000)
+    assert page.inner_text("#ed2 + .veil-mirror").strip() == f"Hi {real}"
     n = len(received("draft"))
     page.evaluate("""() => fetch('/backend-api/drafts', {method: 'POST', headers: {'content-type': 'application/json'},
         body: JSON.stringify({doc: {content: 'Dear Ramesh Iyer, call 98765 43210'}, id: 'abc'})}).then(r => r.text())""")

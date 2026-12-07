@@ -448,11 +448,72 @@
       node.nodeValue = out;
     });
   }
+  // Editors in a reply (ChatGPT's "Writing" blocks) keep their tokens. To still show real values, Veil puts a
+  // read-only copy over each one and re-hydrates the copy, never the editor. Clicking the copy hands over to the
+  // real editor (tokens); when focus leaves it, the copy comes back. Nothing real ever enters the editor.
+  const hasToken = t => { LENIENT.lastIndex = 0; return LENIENT.test(t); };
+  function mirrorEditors(scope) {
+    for (const ed of scope.querySelectorAll(".ProseMirror, .cm-editor")) {
+      // never the message box. (site.composer can't be used here: on ChatGPT it also matches any editable
+      // ProseMirror, which is exactly what the newest writing block is.)
+      if (ed.id === "prompt-textarea" || ed.closest("form, #prompt-textarea")) continue;
+      const parent = ed.parentElement;
+      if (!parent) continue;
+      let mir = ed.__veilMirror;
+      const text = ed.textContent;
+      if (!hasToken(text)) {
+        if (mir) { mir.remove(); ed.__veilMirror = null; parent.removeAttribute("data-veil-mirrored"); }
+        continue;
+      }
+      // hooked before the "being edited" check: an editor the site focused on load still gets its copy on blur
+      if (!ed.__veilHooked) {
+        ed.__veilHooked = true;
+        ed.addEventListener("focusout", () => setTimeout(() => {
+          if (ed.contains(document.activeElement)) return;
+          ed.__veilEditing = false;
+          if (ed.__veilMirror) ed.__veilMirror.__src = null; // rebuild from what was edited
+          const sc = ed.closest(site.messages);
+          if (sc) scan(sc);
+        }, 150));
+      }
+      if (ed.__veilEditing || ed.contains(document.activeElement)) continue;
+      if (mir && mir.isConnected && mir.__src === text && mir.__known === tokenMap.size) continue;
+      const clone = ed.cloneNode(true);
+      clone.classList.remove("ProseMirror", "ProseMirror-focused", "cm-editor");
+      clone.classList.add("veil-mirror");
+      for (const e of [clone, ...clone.querySelectorAll("[contenteditable],[role=textbox]")]) {
+        e.removeAttribute("contenteditable"); if (e.getAttribute("role") === "textbox") e.removeAttribute("role");
+      }
+      clone.__src = text; clone.__known = tokenMap.size;
+      for (const run of runsOf(clone)) rewriteRun(run);
+      clone.title = "Veil shows real values here. Click to edit: the editor itself keeps tokens.";
+      clone.addEventListener("click", ev => {
+        if (ev.target.closest && ev.target.closest("a")) return;
+        if (!ed.isContentEditable) { ed.dispatchEvent(new MouseEvent("click", { bubbles: true })); return; }
+        ed.__veilEditing = true;
+        parent.removeAttribute("data-veil-mirrored");
+        clone.style.display = "none";
+        ed.focus();
+      });
+      if (mir && mir.isConnected) mir.replaceWith(clone); else ed.after(clone);
+      ed.__veilMirror = clone;
+      parent.setAttribute("data-veil-mirrored", "");
+    }
+  }
+  function mirrorStyle() {
+    if (document.getElementById("veil-mirror-style")) return;
+    const st = document.createElement("style");
+    st.id = "veil-mirror-style";
+    st.textContent = "[data-veil-mirrored] > .ProseMirror, [data-veil-mirrored] > .cm-editor { display: none !important; }" +
+      " .veil-mirror { cursor: text; outline: none; }";
+    (document.head || document.documentElement).appendChild(st);
+  }
+
   function scan(rootEl) {
     if (!settings.enabled) return;
     const scopes = rootEl.matches && rootEl.matches(site.messages) ? [rootEl] : [...(rootEl.querySelectorAll ? rootEl.querySelectorAll(site.messages) : [])];
     if (!scopes.length && rootEl.closest) { const m = rootEl.closest(site.messages); if (m) scopes.push(m); }
-    for (const s of scopes) for (const run of runsOf(s)) rewriteRun(run);
+    for (const s of scopes) { for (const run of runsOf(s)) rewriteRun(run); mirrorEditors(s); }
     if (missing.size && !fetching) fetchMissing();
   }
   async function fetchMissing() {
@@ -554,7 +615,7 @@
 
   // ---------------------------------------------------------------- boot
   const boot = () => {
-    ui(); pill();
+    ui(); pill(); mirrorStyle();
     mo.observe(document.body, { childList: true, subtree: true, characterData: true });
     scan(document.body);
   };
