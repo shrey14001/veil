@@ -1,0 +1,22 @@
+# Search backends for session logs + the benchmark baseline. Veil itself runs on the host
+# (`make serve`) so the browser extension can reach it on 127.0.0.1 and the vault stays local.
+services:
+  opensearch:
+    image: opensearchproject/opensearch:2.17.1
+    environment:
+      - discovery.type=single-node
+      - DISABLE_SECURITY_PLUGIN=true          # local-only dev setup; bound to 127.0.0.1 below
+      - OPENSEARCH_JAVA_OPTS=-Xms3g -Xmx3g
+      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=Veil-local-only-1
+    ports: ["127.0.0.1:9200:9200"]
+    volumes: [opensearch-data:/usr/share/opensearch/data]
+  postgres:
+    image: postgres:16
+    environment:
+      - POSTGRES_HOST_AUTH_METHOD=trust
+      - POSTGRES_DB=veil_bench
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pg-data:/var/lib/postgresql/data]
+volumes:
+  opensearch-data: {}
+  pg-data: {}

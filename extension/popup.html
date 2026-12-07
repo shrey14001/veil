@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { width: 320px; margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", sans-serif; color: #16181d; }
+  .h { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid #eee; }
+  .mark { width: 22px; height: 22px; border-radius: 6px; background: #1f5f5b; }
+  .h b { font-size: 15px; } .h span { margin-left: auto; }
+  .b { padding: 12px 16px; }
+  .st { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: #e3f4e8; color: #1d6b3a; font-weight: 600; }
+  .st.bad { background: #fde8e6; color: #a3261d; } .st.off { background: #eee; color: #61646b; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  label.row { display: flex; align-items: center; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid #f0f0ee; }
+  .muted { color: #61646b; font-size: 12px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 12px 0; text-align: center; }
+  .grid div { background: #fafaf8; border: 1px solid #eee; border-radius: 8px; padding: 8px 4px; }
+  .grid b { display: block; font-size: 17px; }
+  button { width: 100%; font: inherit; font-weight: 600; padding: 8px; border-radius: 8px; border: 1px solid #ddd; background: #fff; cursor: pointer; margin-top: 6px; }
+  button.p { background: #1f5f5b; color: #fff; border-color: #1f5f5b; }
+  code { background: #f2f2ef; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+  <div class="h"><span class="mark"></span><b>Veil</b><span class="muted">v0.1</span></div>
+  <div class="b">
+    <div class="st" id="st"><span class="dot"></span><span id="stt">Checking…</span></div>
+    <div id="offline" class="muted" style="display:none;margin-top:8px">Start the local companion (redaction + vault stay on your machine):<br><code>cd veil && make serve</code></div>
+    <div class="grid"><div><b id="turns">0</b><span class="muted">messages</span></div><div><b id="checked">0</b><span class="muted">requests audited</span></div><div><b id="leaks">0</b><span class="muted">leaks</span></div></div>
+    <label class="row">Protection<input type="checkbox" id="enabled"></label>
+    <label class="row">Always review before sending<input type="checkbox" id="alwaysReview"></label>
+    <button class="p" id="panel">Open three-view panel</button>
+    <button id="logs">Session logs</button>
+  </div>
+<script src="popup.js"></script>
+</body>
+</html>

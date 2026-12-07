@@ -1,0 +1,74 @@
+{
+  "manifest_version": 3,
+  "name": "Veil — PII-safe AI chat",
+  "short_name": "Veil",
+  "version": "0.1.0",
+  "description": "Redacts names, phones, Aadhaar, accounts and more on your machine before they reach ChatGPT or Claude, and restores them in the replies.",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Veil",
+    "default_icon": {
+      "16": "icons/16.png",
+      "48": "icons/48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "permissions": [
+    "storage",
+    "webRequest",
+    "sidePanel",
+    "downloads",
+    "clipboardWrite",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://*.oaiusercontent.com/*",
+    "https://claude.ai/*",
+    "http://localhost:8791/*",
+    "http://127.0.0.1:8765/*",
+    "http://localhost:8790/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "http://localhost:8790/*",
+        "https://claude.ai/*",
+        "http://localhost:8791/*"
+      ],
+      "js": [
+        "sites.js",
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "http://localhost:8790/*",
+        "https://claude.ai/*",
+        "http://localhost:8791/*"
+      ],
+      "js": [
+        "inject.bundle.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veil — SDK demo</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/veil.js"></script>
+</head>
+<body>
+<div id="top"></div>
+<main>
+  <h1>Ask anything about a sensitive spreadsheet</h1>
+  <p class="sub">The file stays on this machine. The model sees tokens, writes code that runs locally on the tokenised table, and you read the answer with real names restored.</p>
+  <div id="keyBanner"></div>
+
+  <div class="card" id="uploadCard">
+    <div class="card-h"><span class="n">1</span><h2>Upload a CSV or Excel file</h2><small>or try the synthetic loan-collections book</small></div>
+    <div class="card-b">
+      <div class="drop" id="drop">
+        <div style="font-weight:600;color:var(--ink);margin-bottom:4px">Drop a .csv / .xlsx here</div>
+        <div>or <label style="color:var(--accent);cursor:pointer;font-weight:550">browse<input type="file" id="file" accept=".csv,.xlsx,.xls,.tsv" hidden></label>
+        &nbsp;·&nbsp; <a href="#" id="sample">use sample dataset (95 rows, 20 columns)</a></div>
+      </div>
+      <div id="plan" style="margin-top:14px"></div>
+    </div>
+  </div>
+
+  <div class="card" id="askCard" style="margin-top:14px;display:none">
+    <div class="card-h"><span class="n">2</span><h2>Ask a question in plain language</h2></div>
+    <div class="card-b">
+      <form id="askForm" class="row" style="flex-wrap:nowrap">
+        <input type="text" id="q" style="flex:1" placeholder="e.g. Who are the top 3 customers by overdue amount, and how do we contact them?">
+        <button class="primary" id="askBtn">Ask</button>
+      </form>
+      <div class="row" style="margin-top:10px" id="examples"></div>
+    </div>
+  </div>
+
+  <div class="three" style="margin-top:14px" id="views">
+    <div class="card view"><div class="card-h"><span class="n">A</span><h2>What you uploaded</h2><div class="spacer" style="flex:1"></div><small id="aMeta"></small></div>
+      <div class="card-b" id="viewA"><div class="empty">Your original file appears here.</div></div></div>
+    <div class="card view"><div class="card-h"><span class="n">B</span><h2 style="white-space:nowrap">What the agent saw</h2><div style="flex:1"></div><span id="guardPill"></span></div>
+      <div class="card-b" id="viewB"><div class="empty">The exact payloads sent to the model appear here — tokens only.</div></div></div>
+    <div class="card view"><div class="card-h"><span class="n">C</span><h2>What you received</h2><div style="flex:1"></div><small id="cMeta"></small></div>
+      <div class="card-b" id="viewC"><div class="empty">The answer, re-hydrated with real values.</div></div></div>
+  </div>
+</main>
+<script>
+let demo = null, cfg = null;
+const EXAMPLES = [
+  "Who are the top 3 customers by overdue amount, and how do we contact them?",
+  "Which region has the most overdue customers? Show a chart.",
+  "Summarise the collection notes by customer for NPA accounts.",
+  "How does overdue amount vary by age band and product?",
+  "Export a call list of customers more than 90 days past due as Excel.",
+];
+
+async function init() {
+  cfg = await api("/api/config");
+  document.getElementById("top").innerHTML = topbar("demo",
+    `<span class="pill ${cfg.has_api_key ? "" : "warn"}"><span class="dot"></span>${cfg.has_api_key ? cfg.model : "simulated model"}</span>
+     <span class="pill grey">logs: ${cfg.log_backend}</span>`);
+  if (!cfg.has_api_key) document.getElementById("keyBanner").innerHTML =
+    `<div class="banner">No model API key found — running a <b>simulated</b> analyst so you can see the full flow. Set <code>ANTHROPIC_API_KEY</code> (Claude) or a free <code>GEMINI_API_KEY</code> (Gemini) and restart <code>veil serve</code>.</div>`;
+  document.getElementById("examples").innerHTML = EXAMPLES.map(e => `<button class="chip" type="button">${esc(e)}</button>`).join("");
+  document.querySelectorAll("#examples .chip").forEach(b => b.onclick = () => { q.value = b.textContent; ask(); });
+}
+
+function table(p, highlight) {
+  const cols = p.columns, rows = p.rows;
+  return `<table class="grid"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>` +
+    rows.map(r => `<tr>${r.map(v => `<td class="${String(v ?? "").length > 40 ? "wrap" : ""}">${highlight ? hlTokens(v ?? "") : esc(v ?? "")}</td>`).join("")}</tr>`).join("") +
+    `</tbody></table>`;
+}
+
+function renderPlan(d) {
+  const r = d.report;
+  const label = { tokenise: "tokenised", generalise: "generalised", scan: "scanned", keep: "kept", "keep-scan": "kept" };
+  const counts = Object.entries(r.entity_counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span class="pill grey">${k} · ${v}</span>`).join(" ");
+  const unc = r.uncertain.length ? `<details><summary>${r.uncertain.length} low-confidence detections were redacted anyway (privacy-first) — review</summary>
+      <table class="grid" style="margin-top:6px"><tr><th>column</th><th>row</th><th>type</th><th>value (local only)</th><th>token</th><th>conf.</th><th>why</th></tr>
+      ${r.uncertain.slice(0, 40).map(u => `<tr><td>${esc(u.column)}</td><td>${u.row}</td><td>${u.type}</td><td>${esc(u.value)}</td><td>${hlTokens(u.token)}</td><td>${u.confidence.toFixed(2)}</td><td>${esc(u.note || u.source)}</td></tr>`).join("")}</table></details>` : "";
+  const links = (r.links || []).filter(l => l.token).length;
+  const amb = (r.links || []).filter(l => !l.token).length;
+  const k = r.k_anonymity || {};
+  document.getElementById("plan").innerHTML = `
+    <div class="row" style="margin-bottom:8px"><b>${esc(d.filename)}</b><span class="muted">${r.rows} rows</span>${counts}</div>
+    <div class="plan">${r.columns.map(c => `<div class="c k-${c.kind}" title="${esc(c.reason)}"><b>${esc(c.column)}</b> <span class="muted">${label[c.kind]}${c.pii_type && c.pii_type !== "TEXT" ? " · " + c.pii_type : ""}${c.output_column ? " → " + esc(c.output_column) : ""}</span></div>`).join("")}</div>
+    <div class="legend"><span class="t">tokenised (consistent TYPE_NNN)</span><span class="g">generalised (band / prefix)</span><span class="s">free text scanned</span><span class="k">kept for analysis</span></div>
+    <div class="row muted" style="margin-top:8px;font-size:12.5px">
+      <span>${links} spelling variants merged into one identity · ${amb} ambiguous variants kept separate</span>
+      ${k.min_k != null ? `<span>· re-identification: smallest group of quasi-identifiers = ${k.min_k} (target ${k.k_target})${k.actions.length ? " after: " + esc(k.actions.join("; ")) : ""}</span>` : ""}
+    </div>${unc}`;
+}
+
+async function load(form) {
+  document.getElementById("plan").innerHTML = `<span class="spin"></span> Detecting and tokenising PII locally…`;
+  const isSample = !(form instanceof FormData);
+  const d = isSample ? await api("/api/demo/sample", { method: "POST" }) : await api("/api/demo/upload", { method: "POST", body: form });
+  demo = d;
+  renderPlan(d);
+  document.getElementById("askCard").style.display = "";
+  document.getElementById("viewA").innerHTML = table(d.original, false);
+  document.getElementById("aMeta").textContent = `${d.original.total_rows} rows · real data · never leaves this machine`;
+  document.getElementById("viewB").innerHTML = `<div class="muted" style="margin-bottom:8px">The tokenised table the agent's code will run on (locally):</div>` + table(d.tokenised, true);
+  document.getElementById("viewC").innerHTML = `<div class="empty">Ask a question.</div>`;
+  document.getElementById("q").focus();
+}
+
+async function ask() {
+  const question = q.value.trim();
+  if (!question || !demo) return;
+  askBtn.disabled = true;
+  viewB.innerHTML = `<div class="empty"><span class="spin"></span> Agent working (tokens only)…</div>`;
+  viewC.innerHTML = `<div class="empty"><span class="spin"></span></div>`;
+  try {
+    const r = await api("/api/demo/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ demo_id: demo.demo_id, question }) });
+    renderB(r); renderC(r);
+  } catch (e) {
+    viewC.innerHTML = `<div class="banner">${esc(e.message)}</div>`;
+    viewB.innerHTML = "";
+  } finally { askBtn.disabled = false; }
+}
+
+function renderB(r) {
+  document.getElementById("guardPill").innerHTML = `<span class="pill good"><span class="dot"></span>${r.payloads.length} payloads · 0 raw PII</span>`;
+  const blocks = r.payloads.map((p, i) => {
+    const msgs = p.messages || [];
+    const last = msgs[msgs.length - 1];
+    let preview = "";
+    if (last) {
+      const c = last.content;
+      preview = typeof c === "string" ? c : !Array.isArray(c) ? "" : c.map(b => b.text || b.content || (b.input && b.input.code) || "").join("\n");
+    }
+    return `<div style="margin-bottom:12px"><div class="row" style="margin-bottom:4px"><b>Request ${i + 1}</b><span class="muted">${msgs.length} messages · ${(JSON.stringify(p).length / 1024).toFixed(1)} KB</span></div>
+      <pre class="payload">${hlTokens(preview.slice(0, 6000))}</pre>
+      <details><summary>Exact JSON sent</summary><pre class="payload">${hlTokens(JSON.stringify(p, null, 1).slice(0, 60000))}</pre></details></div>`;
+  }).join("");
+  const runs = r.tool_runs.map((t, i) => `<details><summary>Code the agent ran locally #${i + 1} ${t.ok ? "" : "(error)"}</summary><pre class="payload">${hlTokens(t.code)}</pre><pre class="payload">${hlTokens(t.output)}</pre></details>`).join("");
+  const charts = r.charts.map(c => `<div><div class="muted" style="font-size:12px">Chart as the agent produced it (tokens):</div><img src="${c.agent_url}" style="max-width:100%;border:1px solid var(--line);border-radius:8px"></div>`).join("");
+  viewB.innerHTML = `<div class="muted" style="margin-bottom:6px">Agent's answer as written:</div><pre class="payload">${hlTokens(r.answer_tokenised, r.unknown_tokens)}</pre>` + blocks + runs + charts;
+}
+
+function renderC(r) {
+  document.getElementById("cMeta").textContent = `${fmtMs(r.latency_ms)} · ${r.input_tokens + r.output_tokens} tokens · ${fmtCost(r.cost_usd)}`;
+  const warn = r.unknown_tokens.length ? `<div class="banner">The model referred to ${r.unknown_tokens.map(t => `<span class="unk">${t}</span>`).join(", ")}, which does not exist in your data. Veil left it as-is rather than guess.</div>` : "";
+  const charts = r.charts.map(c => `<img src="${c.user_url}" alt="${esc(c.name)}">`).join("");
+  const files = r.files.length ? `<div class="row" style="margin-top:10px">${r.files.map(f => `<a class="btn" href="${f.user_url}" download>Download ${esc(f.name)}</a>`).join("")}</div>` : "";
+  viewC.innerHTML = warn + `<div class="answer">${md(r.answer)}</div>` + charts + files +
+    `<div class="muted" style="font-size:12px;margin-top:12px">Session <a href="/logs?session=${encodeURIComponent(r.session_id)}">${esc(r.session_id)}</a> · logged with tokens only</div>`;
+}
+
+const drop = document.getElementById("drop");
+["dragenter", "dragover"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", ev => { const f = ev.dataTransfer.files[0]; if (f) { const fd = new FormData(); fd.append("file", f); load(fd); } });
+document.getElementById("file").onchange = ev => { const f = ev.target.files[0]; if (f) { const fd = new FormData(); fd.append("file", f); load(fd); } };
+document.getElementById("sample").onclick = ev => { ev.preventDefault(); load(null); };
+document.getElementById("askForm").onsubmit = ev => { ev.preventDefault(); ask(); };
+init();
+</script>
+</body>
+</html>

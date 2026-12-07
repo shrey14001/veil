@@ -1,0 +1,85 @@
+{
+ "load": {
+  "opensearch": {
+   "docs": 1000000,
+   "seconds": 82.7,
+   "docs_per_s": 13324,
+   "store_mb": 798.9,
+   "indices": 10
+  },
+  "postgres": {
+   "docs": 1000000,
+   "seconds": 97.6,
+   "docs_per_s": 11526,
+   "docs_per_s_incl_indexes": 10242,
+   "store_mb": 2812.5
+  }
+ },
+ "queries": {
+  "opensearch": {
+   "free_text_1_word": {
+    "p50_ms": 9.97,
+    "p95_ms": 19.21,
+    "runs": 200
+   },
+   "free_text_2_words": {
+    "p50_ms": 10.18,
+    "p95_ms": 13.02,
+    "runs": 200
+   },
+   "ext_chatgpt_last_week_phone": {
+    "p50_ms": 11.48,
+    "p95_ms": 14.81,
+    "runs": 200
+   },
+   "ext_chatgpt_last_week_by_type": {
+    "p50_ms": 9.83,
+    "p95_ms": 12.02,
+    "runs": 200
+   },
+   "fetch_full_session": {
+    "p50_ms": 2.61,
+    "p95_ms": 4.06,
+    "runs": 200
+   },
+   "exact_token_lookup": {
+    "p50_ms": 6.6,
+    "p95_ms": 14.05,
+    "runs": 200
+   }
+  },
+  "postgres": {
+   "free_text_1_word": {
+    "p50_ms": 1970.11,
+    "p95_ms": 2719.32,
+    "runs": 40
+   },
+   "free_text_2_words": {
+    "p50_ms": 1444.23,
+    "p95_ms": 1868.17,
+    "runs": 40
+   },
+   "ext_chatgpt_last_week_phone": {
+    "p50_ms": 58.94,
+    "p95_ms": 69.54,
+    "runs": 200
+   },
+   "ext_chatgpt_last_week_by_type": {
+    "p50_ms": 71.02,
+    "p95_ms": 80.24,
+    "runs": 200
+   },
+   "fetch_full_session": {
+    "p50_ms": 0.15,
+    "p95_ms": 0.35,
+    "runs": 200
+   },
+   "exact_token_lookup": {
+    "p50_ms": 114.87,
+    "p95_ms": 278.98,
+    "runs": 40
+   }
+  }
+ },
+ "docs": 1000000
+}

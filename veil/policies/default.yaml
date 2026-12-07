@@ -1,0 +1,118 @@
+# Veil redaction policy (default).
+#
+# Copy this file, edit it, and point Veil at it:
+#   VEIL_POLICY=/path/to/policy.yaml veil serve          (extension companion + demo)
+#   veil.Session(policy="/path/to/policy.yaml")          (SDK)
+#   veil policy check /path/to/policy.yaml               (validate + print what it does)
+#
+# A custom policy only needs the keys it changes: it is deep-merged over this file.
+# Lists (`custom`, `ignore.terms`, dictionary files...) are added to; a custom policy's
+# `columns` rules are checked before the default ones.
+
+version: 1
+name: default
+
+# Detections below this confidence are still redacted, but listed as "uncertain" for review.
+review_threshold: 0.8
+
+# Upper bound for one match attempt of a policy-defined regex (ReDoS protection).
+regex_timeout_ms: 50
+
+# Person-name model used on free text, on top of the rule-based detectors.
+#   spacy  - spaCy NER (model below)            gliner - GLiNER (pip install gliner), zero-shot
+#   none   - rules + dictionaries only
+ner:
+  backend: spacy
+  model: en_core_web_sm
+  min_confidence: 0.5        # gliner only
+
+# What to do with each type.
+#   tokenise    replace with a consistent token (PERSON_017); real value kept in the vault
+#   generalise  table columns only: replace with a coarser value (see `generalise`)
+#   keep        do not detect / leave as is
+types:
+  PERSON:  {action: tokenise}
+  PHONE:   {action: tokenise}
+  EMAIL:   {action: tokenise}
+  ADDRESS: {action: tokenise}
+  AADHAAR: {action: tokenise}
+  PAN:     {action: tokenise}
+  ACCOUNT: {action: tokenise}
+  CARD:    {action: tokenise}
+  UPI:     {action: tokenise}
+  IPADDR:  {action: tokenise}
+  CUSTID:  {action: tokenise}
+  DOB:     {action: tokenise}   # in free text; DOB *columns* are generalised (below)
+
+# How table columns are generalised.
+generalise:
+  DOB: {method: age_band, width: 10}      # date of birth -> "30-39"
+  AGE: {method: age_band, width: 10}      # exact age     -> "30-39"
+  PIN: {method: prefix, keep: 3}          # 560038        -> "560xxx" (sorting district)
+
+# Identifiers that link a name variant to a known person when they share a row
+# ("R. Iyer" with Ramesh Iyer's phone -> same token).
+strong_types: [PHONE, EMAIL, AADHAAR, PAN, ACCOUNT, CARD, UPI, CUSTID]
+
+# Re-identification check on the redacted table: every combination of kept
+# quasi-identifiers should cover at least k people; the ladder runs in order until it does.
+k_anonymity:
+  k: 3
+  ladder: [suppress_pincode, widen_age_band]
+
+# Word lists (one entry per line, '#' comments). Paths are relative to this file.
+# A custom policy's lists are added to these.
+dictionaries:
+  first_names: [dicts/first_names.txt]
+  cities:      [dicts/cities.txt]
+  states:      [dicts/states.txt]
+  stopwords:   [dicts/stopwords.txt]
+
+# Values that are never redacted (case-insensitive exact terms, or regexes).
+ignore:
+  terms: []
+  patterns: []
+
+# Column rules for spreadsheets: first matching header regex wins (header is lower-cased,
+# punctuation -> spaces). Value sampling still overrides a missing/odd header.
+#   type: X       -> tokenise (or the type's action), action: scan -> per-cell free-text detection
+columns:
+  - {match: '\b(aadh?aa?r|uid)\b', type: AADHAAR}
+  - {match: '\bpan( ?(no|number|card))?\b', type: PAN}
+  - {match: '\b(upi|vpa)\b', type: UPI}
+  - {match: '\b(e ?mail|mail id)\b', type: EMAIL}
+  - {match: '\b(phone|mobile|mob|contact (no|number)|whats ?app|tel|cell)\b', type: PHONE}
+  - {match: '\b(card (no|number)|credit card|debit card)\b', type: CARD}
+  - {match: '\b(a/?c|acct|account|loan account)( ?(no|number|id))?\b', type: ACCOUNT}
+  - {match: '\b(customer|cust|client|member|user|borrower|employee|emp) ?(id|no|code|number|ref)\b', type: CUSTID}
+  - {match: '\b(dob|date of birth|birth ?date)\b', action: generalise, type: DOB}
+  - {match: '^age$|\bage (years|yrs)\b', action: generalise, type: AGE}
+  - {match: '\b(pin ?code|pin|zip|postal code)\b', action: generalise, type: PIN}
+  - {match: '\b(ip|ip address)\b', type: IPADDR}
+  - {match: '\b(address|addr|residence|street)\b', type: ADDRESS}
+  - {match: '\b(note|notes|comment|comments|remark|remarks|complaint|feedback|description|message|summary|details|narrative|history)\b', action: scan}
+  - {match: '\b(name|customer|client|borrower|contact person|nominee|guarantor|manager|rm|agent|owner|spouse|father|mother|handled by|assigned to|relationship manager)\b', type: PERSON}
+
+# Headers that are never people even if they say "customer"/"manager" (e.g. "Customer Segment").
+not_person_headers: '\b(product|company|bank|branch|city|state|region|scheme|plan|status|type|category|segment|zone|area|district|month|file|sheet|item)\b'
+
+# Kept columns that count as quasi-identifiers for the k-anonymity check.
+quasi_identifiers: '\b(city|state|region|zone|gender|sex|age band|age_band|pincode|occupation|district)\b'
+
+# Organisation-specific identifiers and term lists. Each entry becomes a recognizer
+# (and a token type). Examples (uncomment to use):
+custom: []
+#  - type: EMPID                         # token: EMPID_001
+#    patterns:
+#      - {regex: '\bEMP-?\d{6}\b', confidence: 0.9}
+#    context: [employee, emp id, staff id]
+#    context_confidence: 0.95             # confidence when a context word is within the window
+#    columns: ['employee (id|code|no)']   # header hints for spreadsheets
+#    normalize: compact_upper             # digits | lower | upper | compact_upper | text
+#    strong: true                         # links names on the same row
+#  - type: GSTIN
+#    patterns: [{regex: '\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b', confidence: 0.9}]
+#    validator: gstin                     # verhoeff | luhn | mod97 | gstin | pan_structure | ifsc_structure
+#  - type: PROJECT                        # a dictionary instead of a pattern
+#    terms: [Project Falcon, Bluebird]
+#    fuzzy: 90                            # also catch near-misses (rapidfuzz ratio >= 90)

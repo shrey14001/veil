@@ -1,0 +1,65 @@
+{
+  "index_patterns": ["veil-logs-*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "index": {
+        "number_of_shards": 1,
+        "number_of_replicas": 0,
+        "refresh_interval": "5s",
+        "codec": "best_compression",
+        "sort.field": ["ts"],
+        "sort.order": ["desc"]
+      },
+      "analysis": {
+        "analyzer": {
+          "veil_text": {"type": "custom", "tokenizer": "standard", "filter": ["lowercase"]}
+        }
+      }
+    },
+    "mappings": {
+      "dynamic": "false",
+      "_source": {"enabled": true},
+      "properties": {
+        "event_id":       {"type": "keyword"},
+        "session_id":     {"type": "keyword"},
+        "turn":           {"type": "integer"},
+        "user":           {"type": "keyword"},
+        "source":         {"type": "keyword"},
+        "site":           {"type": "keyword"},
+        "model":          {"type": "keyword"},
+        "status":         {"type": "keyword"},
+        "ts":             {"type": "date"},
+        "ts_end":         {"type": "date"},
+        "latency_ms":     {"type": "integer"},
+        "input_tokens":   {"type": "integer"},
+        "output_tokens":  {"type": "integer"},
+        "cost_usd":       {"type": "scaled_float", "scaling_factor": 1000000},
+        "question":       {"type": "text", "analyzer": "veil_text"},
+        "payload":        {"type": "text", "analyzer": "veil_text", "index_options": "positions"},
+        "response":       {"type": "text", "analyzer": "veil_text"},
+        "pii_types":      {"type": "keyword"},
+        "pii_total":      {"type": "integer"},
+        "pii_counts": {
+          "properties": {
+            "PERSON": {"type": "integer"}, "PHONE": {"type": "integer"}, "EMAIL": {"type": "integer"},
+            "ADDRESS": {"type": "integer"}, "AADHAAR": {"type": "integer"}, "PAN": {"type": "integer"},
+            "ACCOUNT": {"type": "integer"}, "CARD": {"type": "integer"}, "UPI": {"type": "integer"},
+            "IPADDR": {"type": "integer"}, "CUSTID": {"type": "integer"}, "DOB": {"type": "integer"}
+          }
+        },
+        "tokens_sent":    {"type": "keyword"},
+        "unknown_tokens": {"type": "keyword"},
+        "vault_ns":       {"type": "keyword", "index": false},
+        "guard": {
+          "properties": {
+            "passed": {"type": "boolean"},
+            "sha256": {"type": "keyword"},
+            "bytes":  {"type": "integer"}
+          }
+        },
+        "error":          {"type": "text"}
+      }
+    }
+  }
+}

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veil — session logs</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/veil.js"></script>
+<style>
+  .layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  @media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  tr.sel td { background: var(--accent-soft) !important; }
+  tbody tr { cursor: pointer; }
+  .turn { border-left: 2px solid var(--line); padding: 2px 0 14px 14px; margin-left: 6px; position: relative; }
+  .turn::before { content: ""; position: absolute; left: -6px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+  .stats { display: flex; gap: 22px; margin: 0 0 14px; flex-wrap: wrap; }
+  .stats div b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .stats div span { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="top"></div>
+<main>
+  <h1>Session logs</h1>
+  <p class="sub">Every interaction from the SDK and the extension. Logs hold tokens only; real values can be revealed here, locally, from the vault.</p>
+  <div class="stats" id="stats"></div>
+  <div class="card" style="margin-bottom:14px"><div class="card-b">
+    <form class="filters" id="f">
+      <input type="search" id="q" placeholder="Search payloads & responses (e.g. overdue complaint, PHONE_004)" style="flex:1;min-width:280px">
+      <select id="source"><option value="">All sources</option><option value="sdk">SDK</option><option value="extension">Extension</option></select>
+      <select id="site"><option value="">All sites</option><option>chatgpt</option><option>claude</option><option>gemini</option><option>veil-demo</option><option>mockchat</option></select>
+      <select id="pii"><option value="">Any PII type</option>
+        <option>PERSON</option><option>PHONE</option><option>EMAIL</option><option>ADDRESS</option><option>AADHAAR</option><option>PAN</option>
+        <option>ACCOUNT</option><option>CARD</option><option>UPI</option><option>CUSTID</option></select>
+      <select id="last"><option value="">All time</option><option value="24h">Last 24 h</option><option value="7d" >Last 7 days</option><option value="30d">Last 30 days</option></select>
+      <label class="muted" style="font-size:13px"><input type="checkbox" id="grp"> one row per session</label>
+      <button class="primary">Search</button>
+    </form>
+    <div class="row" style="margin-top:8px;font-size:12.5px"><span class="muted">Try:</span>
+      <button class="chip" type="button" data-p='{"source":"extension","site":"chatgpt","pii":"PHONE","last":"7d","grp":true}'>Extension sessions on ChatGPT last week where PHONE tokens were sent</button>
+      <button class="chip" type="button" data-p='{"q":"overdue"}'>Free text: “overdue”</button>
+      <button class="chip" type="button" data-p='{"source":"sdk"}'>SDK only</button>
+    </div>
+  </div></div>
+  <div class="layout">
+    <div class="card"><div class="card-h"><h2>Results</h2><div style="flex:1"></div><small id="meta"></small></div>
+      <div class="card-b" style="padding:0;max-height:70vh;overflow:auto" id="results"></div></div>
+    <div class="card"><div class="card-h"><h2>Session replay</h2><div style="flex:1"></div>
+      <label class="muted" style="font-size:12.5px"><input type="checkbox" id="reveal"> Show real values (local vault)</label></div>
+      <div class="card-b" id="replay" style="max-height:70vh;overflow:auto"><div class="empty">Select a row to replay the session end to end.</div></div></div>
+  </div>
+</main>
+<script>
+let current = null;
+const $ = id => document.getElementById(id);
+
+async function stats() {
+  const s = await api("/api/logs/stats");
+  $("top").innerHTML = topbar("logs", `<span class="pill grey">backend: ${esc(s.backend)}</span>`);
+  $("stats").innerHTML = [["Events", s.events], ["Sessions", s.sessions], ["From SDK", s.by_source.sdk || 0], ["From extension", s.by_source.extension || 0]]
+    .map(([k, v]) => `<div><b>${(v || 0).toLocaleString()}</b><span>${k}</span></div>`).join("");
+}
+
+async function search() {
+  const p = new URLSearchParams({ q: $("q").value, source: $("source").value, site: $("site").value, pii_type: $("pii").value, last: $("last").value, sessions: $("grp").checked, size: 100 });
+  $("results").innerHTML = `<div class="empty"><span class="spin"></span></div>`;
+  const r = await api("/api/logs/search?" + p);
+  $("meta").textContent = `${r.total.toLocaleString()} events${r.sessions != null ? ` · ${r.sessions.toLocaleString()} sessions` : ""} · ${r.took_ms} ms`;
+  if (!r.hits.length) { $("results").innerHTML = `<div class="empty">No matching sessions.</div>`; return; }
+  $("results").innerHTML = `<table class="grid"><thead><tr><th>Time</th><th>Source</th><th>Session</th><th>Model</th><th>PII sent (tokens)</th><th>Latency</th><th>Cost</th></tr></thead><tbody>` +
+    r.hits.map(h => `<tr data-s="${esc(h.session_id)}"><td>${fmtTime(h.ts)}</td><td>${h.source === "extension" ? `<span class="pill">ext · ${esc(h.site)}</span>` : `<span class="pill grey">sdk</span>`}</td>
+      <td class="mono">${esc(h.session_id.slice(0, 26))}</td><td>${esc(h.model || "–")}</td>
+      <td>${Object.entries(h.pii_counts || {}).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(", ") || "–"}</td>
+      <td>${fmtMs(h.latency_ms)}</td><td>${fmtCost(h.cost_usd)}</td></tr>`).join("") + `</tbody></table>`;
+  document.querySelectorAll("#results tbody tr").forEach(tr => tr.onclick = () => { document.querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel")); tr.classList.add("sel"); replay(tr.dataset.s); });
+}
+
+async function replay(sid) {
+  $("replay").innerHTML = `<div class="empty"><span class="spin"></span></div>`;
+  const r = await api("/api/logs/session/" + encodeURIComponent(sid));
+  current = r;
+  await renderReplay();
+}
+
+async function renderReplay() {
+  const r = current; if (!r) return;
+  let ev = r.events;
+  const ns = ev.find(e => e.vault_ns)?.vault_ns;
+  let revealed = null;
+  if ($("reveal").checked && ns) {
+    const texts = ev.flatMap(e => [e.question || "", e.payload || "", e.response || ""]);
+    revealed = (await api("/api/logs/reveal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ vault_ns: ns, texts }) })).texts;
+  }
+  const show = (s, i) => revealed ? esc(revealed[i]) : hlTokens(s);
+  const first = ev[0] || {};
+  $("replay").innerHTML = `<dl class="kv" style="margin-bottom:14px">
+      <dt>Session</dt><dd class="mono">${esc(r.session_id)}</dd><dt>Source</dt><dd>${esc(first.source)}${first.site ? " · " + esc(first.site) : ""}</dd>
+      <dt>User</dt><dd>${esc(first.user)}</dd><dt>Turns</dt><dd>${ev.length} <span class="muted">(fetched in ${r.took_ms} ms)</span></dd>
+      ${$("reveal").checked && !ns ? `<dt></dt><dd class="muted">No local vault reference for this session (e.g. a synthetic benchmark record).</dd>` : ""}</dl>` +
+    ev.map((e, k) => `<div class="turn"><div class="row"><b>Turn ${e.turn}</b><span class="muted">${fmtTime(e.ts)} · ${fmtMs(e.latency_ms)} · ${esc(e.model || "")} · ${fmtCost(e.cost_usd)}</span>
+        ${e.guard && e.guard.passed === false ? `<span class="pill bad">guard</span>` : `<span class="pill good">0 raw PII</span>`}</div>
+      ${e.question ? `<div style="margin:6px 0"><span class="muted">Question</span><div>${show(e.question, k * 3)}</div></div>` : ""}
+      <details><summary>Payload sent (${((e.payload || "").length / 1024).toFixed(1)} KB)</summary><pre class="payload">${show((e.payload || "").slice(0, 40000), k * 3 + 1)}</pre></details>
+      <div class="muted" style="margin-top:6px">Response</div><pre class="payload">${show((e.response || "").slice(0, 20000), k * 3 + 2)}</pre>
+      <div class="muted" style="font-size:12px">PII: ${Object.entries(e.pii_counts || {}).map(([a, b]) => `${a} ${b}`).join(", ") || "none"}${(e.unknown_tokens || []).length ? ` · unknown tokens: ${e.unknown_tokens.join(", ")}` : ""}</div></div>`).join("");
+}
+
+$("f").onsubmit = ev => { ev.preventDefault(); search(); };
+$("reveal").onchange = renderReplay;
+document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => {
+  const p = JSON.parse(b.dataset.p);
+  $("q").value = p.q || ""; $("source").value = p.source || ""; $("site").value = p.site || ""; $("pii").value = p.pii || ""; $("last").value = p.last || ""; $("grp").checked = !!p.grp;
+  search();
+});
+stats().then(() => {
+  const s = new URLSearchParams(location.search).get("session");
+  search();
+  if (s) replay(s);
+});
+</script>
+</body>
+</html>

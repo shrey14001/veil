@@ -1,0 +1,463 @@
+// Veil content script (isolated world).
+// Covers every input path (typed text, paste, file picker, drag & drop), shows a review sheet
+// when detection is uncertain, and re-hydrates the reply on screen while it streams.
+(() => {
+  const site = veilDetectSite();
+  if (!site) return;
+
+  // Token types come from the companion's policy (so organisation-specific types like EMPID re-hydrate too).
+  let TOKEN_TYPES = "PERSON|PHONE|EMAIL|ADDRESS|AADHAAR|PAN|ACCOUNT|CARD|UPI|IPADDR|CUSTID|DOB";
+  const lenient = types => new RegExp(`(?<![A-Za-z0-9])(${types})(\\\\?[_\\-#]|\\s)0*(\\d{1,5})(?![0-9])`, "gi");
+  let LENIENT = lenient(TOKEN_TYPES);
+  const SUPPORTED = /\.(csv|tsv|xlsx|xls|xlsm|txt|md|json|docx|pdf)$/i;
+  let settings = { enabled: true, alwaysReview: false };
+  let healthy = false;
+  let bypass = false;
+  const tokenMap = new Map(); // canonical token -> real value (null = unknown token)
+  const tokenText = new WeakMap(); // text node -> the tokenised text the site wrote
+  const pendingFiles = []; // names of files approved for this turn
+  let turn = null; // the in-flight turn: {id, original, sent, t_start, counts, files}
+
+  // ---------------------------------------------------------------- plumbing
+  const bg = (type, data = {}) => new Promise(res => chrome.runtime.sendMessage({ type, site: site.key, ...data }, r => res(r || { error: chrome.runtime.lastError?.message || "no response" })));
+  const toMain = msg => window.postMessage({ __veil: "to-main", ...msg }, location.origin);
+  const canon = (type, num) => `${type.toUpperCase()}_${String(parseInt(num, 10)).padStart(3, "0")}`;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  async function refreshHealth() {
+    const r = await bg("health");
+    healthy = !!r.ok;
+    if (r.settings) settings = r.settings;
+    const types = (r.token_types || []).filter(t => /^[A-Z][A-Z0-9]{2,15}$/.test(t)).join("|");
+    if (types && types !== TOKEN_TYPES) { TOKEN_TYPES = types; LENIENT = lenient(types); }
+    pill();
+  }
+
+  // ---------------------------------------------------------------- UI (closed shadow root: page JS cannot read or click it)
+  let host, root;
+  function ui() {
+    if (root) return root;
+    host = document.createElement("veil-ui");
+    host.style.cssText = "all: initial; position: fixed; z-index: 2147483647; left: 12px; bottom: 12px; pointer-events: none;";
+    root = host.attachShadow({ mode: "closed" });
+    root.innerHTML = `<style>
+      :host{all:initial} *{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,Inter,Segoe UI,sans-serif}
+      .pill{pointer-events:auto;display:flex;align-items:center;gap:6px;background:#fff;border:1px solid #e4e4e0;border-radius:999px;padding:5px 11px;font-size:12px;color:#16181d;box-shadow:0 2px 10px rgba(0,0,0,.08);cursor:default}
+      .dot{width:8px;height:8px;border-radius:50%}
+      .toast{position:fixed;left:12px;bottom:52px;max-width:380px;background:#16181d;color:#fff;border-radius:10px;padding:10px 12px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.2)}
+      .toast.bad{background:#a3261d}
+      .sheet{pointer-events:auto;position:fixed;inset:0;background:rgba(20,20,20,.35);display:flex;align-items:center;justify-content:center}
+      .card{background:#fff;width:min(760px,94vw);max-height:86vh;overflow:auto;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.25);color:#16181d}
+      .h{padding:16px 18px;border-bottom:1px solid #eee;display:flex;gap:10px;align-items:center}
+      .h b{font-size:15px} .mark{width:20px;height:20px;border-radius:6px;background:#1f5f5b}
+      .b{padding:14px 18px;font-size:13px}
+      table{border-collapse:collapse;width:100%;font-size:12.5px} td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left;vertical-align:top}
+      th{color:#61646b;font-weight:600}
+      .tok{background:#efe9fb;color:#5b3fa3;border-radius:4px;padding:0 3px;font-family:ui-monospace,Menlo,monospace}
+      .unc{color:#9a5b00;font-weight:600}
+      pre{white-space:pre-wrap;word-break:break-word;background:#fafaf8;border:1px solid #eee;border-radius:8px;padding:10px;font-size:12px;max-height:220px;overflow:auto;font-family:ui-monospace,Menlo,monospace}
+      .f{padding:12px 18px;border-top:1px solid #eee;display:flex;gap:8px;justify-content:flex-end;align-items:center}
+      button{font:inherit;font-weight:600;border-radius:8px;border:1px solid #ddd;background:#fff;padding:7px 14px;cursor:pointer}
+      button.p{background:#1f5f5b;border-color:#1f5f5b;color:#fff}
+      input[type=text]{font:inherit;padding:6px 8px;border:1px solid #ddd;border-radius:8px;width:220px}
+      .muted{color:#61646b} .chips span{display:inline-block;background:#eef3f2;color:#0f3d3a;border-radius:999px;padding:2px 8px;margin:0 4px 4px 0;font-size:12px}
+    </style><div class="pill" id="pill"><span class="dot" id="dot"></span><span id="pt">Veil</span></div><div id="layer"></div>`;
+    (document.body || document.documentElement).appendChild(host);
+    return root;
+  }
+  function pill() {
+    const r = ui();
+    const dot = r.getElementById("dot"), pt = r.getElementById("pt");
+    if (!settings.enabled) { dot.style.background = "#999"; pt.textContent = "Veil off"; }
+    else if (!healthy) { dot.style.background = "#a3261d"; pt.textContent = "Veil: companion offline — sending blocked"; }
+    else { dot.style.background = "#2c8a5a"; pt.textContent = `Veil protecting ${site.label}`; }
+  }
+  function toast(html, bad = false, ms = 4000) {
+    const r = ui();
+    const t = document.createElement("div");
+    t.className = "toast" + (bad ? " bad" : "");
+    t.innerHTML = html;
+    r.getElementById("layer").appendChild(t);
+    setTimeout(() => t.remove(), ms);
+  }
+  const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const hl = s => esc(s).replace(/\b[A-Z][A-Z0-9]{2,15}_\d{3,5}\b/g, t => `<span class="tok">${t}</span>`);
+
+  // Review sheet. Resolves {ok, allow:[values], extra:[{value,type}]}. Only trusted (real user) input counts.
+  function review({ title, subtitle, entities = [], preview = "", files = [], unsupported = [] }) {
+    return new Promise(resolve => {
+      const r = ui();
+      const sheet = document.createElement("div");
+      sheet.className = "sheet";
+      const rows = entities.map((e, i) => `<tr><td><input type="checkbox" data-i="${i}" checked></td><td>${e.type}</td>
+        <td>${esc(e.text)}</td><td>${hl(e.token)}</td><td class="${e.uncertain ? "unc" : ""}">${(e.confidence * 100).toFixed(0)}%${e.uncertain ? " · check" : ""}</td>
+        <td class="muted">${esc(e.note || e.source)}</td></tr>`).join("");
+      const fileBlocks = files.map(f => {
+        const plan = (f.report.columns || []).map(c => `<span>${esc(c.column)}: ${c.kind === "keep-scan" ? "kept" : c.kind}${c.pii_type && c.pii_type !== "TEXT" ? " " + c.pii_type : ""}</span>`).join("");
+        const counts = Object.entries(f.report.entity_counts || {}).map(([k, v]) => `${k} ${v}`).join(" · ");
+        const unc = (f.report.uncertain || []).length;
+        return `<div style="margin-bottom:10px"><b>${esc(f.original)}</b> → <b>${esc(f.filename)}</b> <span class="muted">(${counts || "no PII found"}${unc ? `, ${unc} low-confidence items redacted` : ""})</span>
+          <div class="chips" style="margin:6px 0">${plan}</div><pre>${hl(f.preview)}</pre></div>`;
+      }).join("");
+      const unsup = unsupported.length ? `<p class="unc">Veil cannot inspect ${unsupported.map(esc).join(", ")} (images and other binary files may contain PII). They will be removed unless you tick: <label><input type="checkbox" id="unsup"> send them anyway</label></p>` : "";
+      sheet.innerHTML = `<div class="card" role="dialog" aria-modal="true"><div class="h"><span class="mark"></span><b>${esc(title)}</b></div>
+        <div class="b"><p class="muted" style="margin-top:0">${esc(subtitle || "")}</p>${unsup}${fileBlocks}
+        ${entities.length ? `<table><tr><th></th><th>Type</th><th>Found (stays on your device)</th><th>Sent as</th><th>Confidence</th><th>Why</th></tr>${rows}</table>` : ""}
+        ${preview ? `<p class="muted" style="margin-bottom:4px">${esc(site.label)} will receive:</p><pre id="pv">${hl(preview)}</pre>` : ""}
+        <p class="muted">Missed something? <input type="text" id="add" placeholder="exact text to always redact"> <button id="addb">Redact it</button></p></div>
+        <div class="f"><span class="muted" style="margin-right:auto">Unticked items are sent as-is.</span><button id="cancel">Cancel</button><button class="p" id="ok" autofocus>Send redacted</button></div></div>`;
+      r.getElementById("layer").appendChild(sheet);
+      const extra = [];
+      const finish = ok => {
+        const allow = [...sheet.querySelectorAll("input[data-i]")].filter(c => !c.checked).map(c => entities[+c.dataset.i].text);
+        const sendUnsupported = !!sheet.querySelector("#unsup")?.checked;
+        sheet.remove();
+        resolve({ ok, allow, extra, sendUnsupported });
+      };
+      const trusted = fn => ev => { if (ev.isTrusted) fn(ev); };
+      sheet.querySelector("#ok").addEventListener("click", trusted(() => finish(true)));
+      sheet.querySelector("#cancel").addEventListener("click", trusted(() => finish(false)));
+      sheet.querySelector("#addb").addEventListener("click", trusted(() => {
+        const v = sheet.querySelector("#add").value.trim();
+        if (v) { extra.push({ value: v, type: "PERSON" }); sheet.querySelector("#add").value = ""; toast(`“${esc(v)}” will be redacted.`); }
+      }));
+      sheet.addEventListener("keydown", trusted(ev => {
+        if (ev.key === "Enter" && ev.target.id !== "add") { ev.preventDefault(); finish(true); }
+        if (ev.key === "Escape") finish(false);
+      }));
+      setTimeout(() => sheet.querySelector("#ok").focus(), 0);
+    });
+  }
+
+  // ---------------------------------------------------------------- composer helpers
+  const composer = () => document.querySelector(site.composer);
+  const inComposer = el => { const c = composer(); return !!(c && el && (c === el || c.contains(el))); };
+  function composerText() {
+    const c = composer();
+    if (!c) return "";
+    return c.tagName === "TEXTAREA" ? c.value : c.innerText.replace(/\n$/, "");
+  }
+  function setComposerText(text) {
+    const c = composer();
+    if (!c) return;
+    c.focus();
+    if (c.tagName === "TEXTAREA") {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(c, text);
+      c.dispatchEvent(new Event("input", { bubbles: true }));
+    } else {
+      document.execCommand("selectAll", false);
+      document.execCommand("insertText", false, text);
+    }
+  }
+  function insertAtCursor(text) {
+    const c = composer();
+    if (c && c.tagName === "TEXTAREA") {
+      const s = c.selectionStart, e = c.selectionEnd;
+      setComposerText(c.value.slice(0, s) + text + c.value.slice(e));
+    } else document.execCommand("insertText", false, text);
+  }
+
+  // Redact with optional review. Returns {text, counts, entities} or null if the user cancelled / we must block.
+  async function redactWithReview(text, title) {
+    if (!healthy) await refreshHealth();
+    if (!healthy) { toast("Veil companion is offline, so nothing was sent. Start it with <b>make serve</b>, or turn Veil off from the toolbar.", true, 7000); return null; }
+    let r = await bg("redact", { text });
+    if (r.error) { toast("Veil could not redact this text, so it was not sent: " + esc(r.error), true, 7000); return null; }
+    if (settings.alwaysReview || r.uncertain > 0) {
+      const d = await review({ title, subtitle: r.uncertain ? `${r.uncertain} detection(s) are uncertain. Untick anything that is not personal data.` : "Review what will be sent.", entities: r.entities, preview: r.text });
+      if (!d.ok) return null;
+      if (d.allow.length || d.extra.length) r = await bg("redact", { text, allow: d.allow, extra: d.extra });
+    }
+    return r;
+  }
+
+  // ---------------------------------------------------------------- typed text + send
+  async function interceptSend(trigger) {
+    const text = composerText();
+    if (!text.trim()) return trigger();
+    const r = await redactWithReview(text, "Review before sending");
+    if (!r) return;
+    if (r.text !== text) setComposerText(r.text);
+    startTurn(text, r.text, r.counts);
+    if (r.entities.length) toast(`Veil replaced ${r.entities.length} item(s): ${Object.entries(r.counts).map(([k, v]) => `${k}×${v}`).join(", ")}`);
+    await sleep(60);
+    trigger();
+  }
+  function clickSend() {
+    const b = document.querySelector(site.sendButton);
+    bypass = true;
+    try { b ? b.click() : composer()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true })); }
+    finally { bypass = false; }
+  }
+  document.addEventListener("keydown", ev => {
+    if (bypass || !settings.enabled || ev.key !== "Enter" || ev.shiftKey || ev.isComposing || !inComposer(ev.target)) return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    interceptSend(clickSend);
+  }, true);
+  document.addEventListener("click", ev => {
+    if (bypass || !settings.enabled) return;
+    const b = ev.target.closest && ev.target.closest(site.sendButton);
+    if (!b) return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    interceptSend(clickSend);
+  }, true);
+
+  // ---------------------------------------------------------------- paste
+  document.addEventListener("paste", async ev => {
+    if (bypass || !settings.enabled || !inComposer(ev.target)) return;
+    const dt = ev.clipboardData;
+    const files = [...(dt.files || [])];
+    const text = dt.getData("text/plain");
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    if (files.length) return deliverFiles(files, null);
+    if (!text) return;
+    const r = await redactWithReview(text, "Review pasted text");
+    if (!r) return;
+    insertAtCursor(r.text);
+    if (r.entities.length) toast(`Veil redacted ${r.entities.length} item(s) in the pasted text.`);
+  }, true);
+
+  // ---------------------------------------------------------------- files: picker + drag & drop
+  const fileToB64 = f => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result.split(",")[1]); fr.onerror = rej; fr.readAsDataURL(f); });
+  const b64ToFile = (b64, name) => { const s = atob(b64); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return new File([a], name, { type: mime(name) }); };
+  const mime = n => ({ csv: "text/csv", tsv: "text/tab-separated-values", txt: "text/plain", md: "text/markdown", json: "application/json",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }[n.split(".").pop().toLowerCase()] || "application/octet-stream");
+
+  async function processFiles(files) {
+    if (!healthy) await refreshHealth();
+    if (!healthy) { toast("Veil companion is offline, so the file was not attached.", true, 7000); return null; }
+    const out = [], reports = [], unsupported = [];
+    for (const f of files) {
+      if (!SUPPORTED.test(f.name)) { unsupported.push(f); continue; }
+      const r = await bg("redactFile", { b64: await fileToB64(f), name: f.name });
+      if (r.error) { toast(`Veil could not redact ${esc(f.name)}: ${esc(r.error)}`, true, 7000); return null; }
+      reports.push({ original: f.name, ...r });
+      out.push(b64ToFile(r.content_b64, r.filename));
+    }
+    const d = await review({ title: `Attach ${files.length} file(s) — redacted`, subtitle: "Only the redacted copy below is uploaded. The original never leaves your device.",
+      files: reports, unsupported: unsupported.map(f => f.name) });
+    if (!d.ok) return null;
+    if (d.sendUnsupported) out.push(...unsupported);
+    const approved = out.map(f => ({ name: f.name, size: f.size }));
+    pendingFiles.push(...approved.map(a => a.name));
+    // Wait until the page script has recorded the approval: postMessage is async, and the site starts
+    // uploading as soon as it sees the files, so handing them over first would get the upload blocked.
+    if (!(await approveUploads(approved))) { toast("Veil could not prepare the upload. Please try again.", true, 7000); return null; }
+    return { files: out, reports };
+  }
+
+  const approvalAcks = new Map();
+  let approvalSeq = 0;
+  function approveUploads(files) {
+    const id = ++approvalSeq;
+    return new Promise(res => {
+      const t = setTimeout(() => { approvalAcks.delete(id); res(false); }, 3000);
+      approvalAcks.set(id, () => { clearTimeout(t); approvalAcks.delete(id); res(true); });
+      toMain({ type: "approveUploads", id, files });
+    });
+  }
+
+  function setInputFiles(input, files) {
+    const dt = new DataTransfer();
+    files.forEach(f => dt.items.add(f));
+    input.__veilBypass = true;
+    input.files = dt.files;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    setTimeout(() => { input.__veilBypass = false; }, 0);
+  }
+
+  async function deliverFiles(files, input, dropTarget) {
+    const res = await processFiles(files);
+    if (!res || !res.files.length) { if (input) input.value = ""; return; }
+    const target = input || document.querySelector(site.fileInput);
+    if (target) return setInputFiles(target, res.files);
+    const dt = new DataTransfer();
+    res.files.forEach(f => dt.items.add(f));
+    bypass = true;
+    (dropTarget || composer() || document.body).dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    bypass = false;
+  }
+
+  for (const type of ["change", "input"]) {
+    document.addEventListener(type, ev => {
+      const el = ev.target;
+      if (!settings.enabled || !(el instanceof HTMLInputElement) || el.type !== "file" || el.__veilBypass) return;
+      ev.stopImmediatePropagation();
+      if (type === "input") return; // handled on change
+      const files = [...(el.files || [])];
+      if (files.length) deliverFiles(files, el);
+    }, true);
+  }
+  window.addEventListener("drop", ev => {
+    if (bypass || !settings.enabled || !ev.dataTransfer || !ev.dataTransfer.files || !ev.dataTransfer.files.length) return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    deliverFiles([...ev.dataTransfer.files], null, ev.target);
+  }, true);
+
+  // ---------------------------------------------------------------- turns (for the side panel + session logs)
+  function startTurn(original, sent, counts) {
+    turn = { id: Date.now().toString(36), original, sent, counts: counts || {}, t_start: Date.now() / 1000, files: pendingFiles.splice(0), model: null, wire: null };
+    bg("turn", { turn: { id: turn.id, original, sent, files: turn.files, ts: Date.now(), status: "sending" } });
+  }
+  function messageTokenText(el) {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let s = "", n;
+    while ((n = w.nextNode())) s += tokenText.get(n) ?? n.nodeValue;
+    return s;
+  }
+  function finishTurn() {
+    if (!turn) return;
+    const msgs = document.querySelectorAll(site.assistant);
+    const last = msgs[msgs.length - 1];
+    if (!last) return;
+    const received = messageTokenText(last).trim();
+    const shown = last.innerText.trim();
+    const t = turn; turn = null;
+    const conv = site.conversationId();
+    bg("turn", {
+      turn: { id: t.id, received, shown, status: "done", wire: t.wire, model: t.model },
+      log: { site: site.key, conversation_id: conv, question: t.sent, payload: t.wire || t.sent, response: received, model: t.model,
+        t_start: t.t_start, t_end: Date.now() / 1000, pii_counts: t.counts, files: t.files, kind: t.files.length ? "message+files" : "message" },
+    });
+  }
+
+  // ---------------------------------------------------------------- on-screen re-hydration
+  const streaming = () => !!document.querySelector(site.stopButton);
+  const missing = new Set();
+  let fetching = false;
+
+  function rewrite(node) {
+    const cur = node.nodeValue;
+    if (!cur || node.__veilOut === cur) return;
+    const live = streaming();
+    LENIENT.lastIndex = 0;
+    if (!LENIENT.test(cur)) return;
+    LENIENT.lastIndex = 0;
+    const out = cur.replace(LENIENT, (m, type, sep, num, off) => {
+      if (/\s/.test(sep) && !(type === type.toUpperCase() || type.toLowerCase() === "person")) return m;
+      if (live && off + m.length === cur.length) return m; // may still be growing ("PERSON_01" -> "PERSON_017")
+      const k = canon(type, num);
+      if (!tokenMap.has(k)) { missing.add(k); return m; }
+      const v = tokenMap.get(k);
+      return v == null ? m : v;
+    });
+    if (out !== cur) {
+      tokenText.set(node, cur);
+      node.__veilOut = out;
+      node.nodeValue = out;
+    }
+  }
+  function scan(rootEl) {
+    if (!settings.enabled) return;
+    const scopes = rootEl.matches && rootEl.matches(site.messages) ? [rootEl] : [...(rootEl.querySelectorAll ? rootEl.querySelectorAll(site.messages) : [])];
+    if (!scopes.length && rootEl.closest) { const m = rootEl.closest(site.messages); if (m) scopes.push(m); }
+    for (const s of scopes) {
+      const w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = w.nextNode())) rewrite(n);
+    }
+    if (missing.size && !fetching) fetchMissing();
+  }
+  async function fetchMissing() {
+    fetching = true;
+    const want = [...missing]; missing.clear();
+    const r = await bg("tokens", { tokens: want });
+    fetching = false;
+    if (!r || r.error || !r.map) {
+      // lookup failed (companion offline, worker asleep): don't remember these as unknown, try again shortly
+      want.forEach(t => missing.add(t));
+      setTimeout(() => scan(document.body), 2000);
+      return;
+    }
+    for (const t of want) tokenMap.set(t, r.map[t] ?? null);
+    scan(document.body);
+  }
+  let queued = new Set(), raf = 0, wasStreaming = false;
+  const mo = new MutationObserver(muts => {
+    for (const m of muts) {
+      const el = m.type === "characterData" ? m.target.parentElement : m.target;
+      if (el && !(host && host.contains(el))) queued.add(el);
+    }
+    if (!raf) raf = requestAnimationFrame(() => {
+      raf = 0;
+      const els = [...queued]; queued = new Set();
+      els.forEach(scan);
+      const s = streaming();
+      if (wasStreaming && !s) { scan(document.body); setTimeout(finishTurn, 150); }
+      wasStreaming = s;
+    });
+  });
+
+  // ---------------------------------------------------------------- copy + messages from the page's main world
+  document.addEventListener("copy", ev => {
+    // Selections in the chat are already re-hydrated on screen; make sure partial tokens are too.
+    const sel = String(window.getSelection() || "");
+    if (!LENIENT.test(sel)) return;
+    LENIENT.lastIndex = 0;
+    ev.preventDefault();
+    ev.clipboardData.setData("text/plain", sel.replace(LENIENT, (m, t, s, n) => tokenMap.get(canon(t, n)) ?? m));
+  }, true);
+
+  window.addEventListener("message", async ev => {
+    if (ev.source !== window || !ev.data || ev.data.__veil !== "to-content") return;
+    const d = ev.data;
+    if (d.type === "uploadsApproved") { const ack = approvalAcks.get(d.id); if (ack) ack(); return; }
+    if (d.type === "copied") {
+      // Main world saw the site write tokenised text to the clipboard. Rewrite it here (one-way:
+      // real values are never handed back to page scripts).
+      const r = await bg("rehydrate", { text: d.text });
+      if (r && r.text && r.text !== d.text) { try { await navigator.clipboard.writeText(r.text); } catch { /* needs focus */ } }
+    } else if (d.type === "redactSlots") {
+      // Backstop: the site is about to send these strings. Return the redacted strings only.
+      const out = [];
+      let changed = 0;
+      for (const s of d.texts) {
+        const r = await bg("redact", { text: s });
+        if (r.error) { toMain({ type: "redactSlotsResult", id: d.id, error: r.error }); return; }
+        if (r.text !== s) changed += r.entities.length;
+        out.push(r.text);
+      }
+      if (changed) toast(`Veil backstop caught ${changed} item(s) on the way out.`);
+      toMain({ type: "redactSlotsResult", id: d.id, texts: out });
+    } else if (d.type === "wire") {
+      // the exact (already tokenised) chat payload, for the "what the site received" view
+      if (turn) { turn.wire = d.text; turn.model = d.model; }
+      else startTurn(d.text, d.text, {});
+    } else if (d.type === "blockedUpload") {
+      toast(`Veil blocked an upload that it had not redacted (${esc(d.name || "unnamed")}).`, true, 7000);
+    }
+  });
+
+  chrome.runtime.onMessage.addListener(msg => {
+    if (msg.type === "leakAlert") toast(`Veil network audit: raw ${msg.findings.map(f => f.type).join(", ")} reached ${site.label}. Check the side panel.`, true, 10000);
+    if (msg.type === "settingsChanged") { settings = { ...settings, ...msg.settings }; pill(); toMain({ type: "enabled", enabled: settings.enabled }); if (settings.enabled) scan(document.body); }
+  });
+
+  // ---------------------------------------------------------------- downloads of blob: links inside replies
+  document.addEventListener("click", async ev => {
+    const a = ev.target.closest && ev.target.closest("a[href]");
+    if (!a || a.__veilBypass || !settings.enabled || !a.closest(site.messages)) return;
+    const href = a.getAttribute("href");
+    const name = a.getAttribute("download") || a.textContent.trim();
+    if (!href.startsWith("blob:") || !SUPPORTED.test(name)) return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    const blob = await (await fetch(href)).blob();
+    const r = await bg("rehydrateFile", { b64: await fileToB64(blob), name });
+    const fixed = b64ToFile(r.b64, name);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(fixed); link.download = name; link.__veilBypass = true;
+    document.body.appendChild(link); link.click(); link.remove();
+    toast(`Downloaded ${esc(name)} with real values restored.`);
+  }, true);
+
+  // ---------------------------------------------------------------- boot
+  const boot = () => {
+    ui(); pill();
+    mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+    scan(document.body);
+  };
+  refreshHealth().then(() => toMain({ type: "enabled", enabled: settings.enabled }));
+  if (document.body) boot(); else document.addEventListener("DOMContentLoaded", boot);
+  setInterval(refreshHealth, 15000);
+})();

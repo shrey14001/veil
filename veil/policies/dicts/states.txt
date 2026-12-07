@@ -1,0 +1,25 @@
+# Indian states / UTs (lower case). Never treated as person names.
+andhra pradesh
+assam
+bihar
+chhattisgarh
+delhi
+goa
+gujarat
+haryana
+himachal pradesh
+jharkhand
+karnataka
+kashmir
+kerala
+ladakh
+madhya pradesh
+maharashtra
+odisha
+punjab
+rajasthan
+tamil nadu
+telangana
+uttar pradesh
+uttarakhand
+west bengal

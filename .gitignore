@@ -1,0 +1,17 @@
+.venv/
+.scratch/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+*.egg-info/
+.DS_Store
+logsearch/benchmark_results.json.bak
+.idea/
+.claude/
+*.db
+*.sqlite
+.env
+.env.*
+docs/interview-prep.md
+docs/questions-for-interviewer.md

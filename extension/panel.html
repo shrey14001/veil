@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", sans-serif; color: #16181d; background: #f7f7f5; }
+  .h { display: flex; align-items: center; gap: 8px; padding: 12px 14px; background: #fff; border-bottom: 1px solid #e4e4e0; position: sticky; top: 0; }
+  .mark { width: 20px; height: 20px; border-radius: 6px; background: #1f5f5b; }
+  .h b { font-size: 14px; } .h .sp { flex: 1; }
+  .audit { margin: 10px 12px; padding: 8px 10px; border-radius: 8px; background: #e3f4e8; color: #1d6b3a; font-size: 12.5px; }
+  .audit.bad { background: #fde8e6; color: #a3261d; }
+  .turn { background: #fff; border: 1px solid #e4e4e0; border-radius: 10px; margin: 10px 12px; overflow: hidden; }
+  .sec { padding: 8px 10px; border-top: 1px solid #f0f0ee; }
+  .sec:first-child { border-top: 0; }
+  .lbl { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; color: #61646b; margin-bottom: 3px; display: flex; gap: 6px; align-items: center; }
+  .lbl i { font-style: normal; width: 16px; height: 16px; border-radius: 50%; background: #16181d; color: #fff; display: grid; place-items: center; font-size: 10px; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.45 ui-monospace, Menlo, monospace; max-height: 220px; overflow: auto; }
+  .tok { background: #efe9fb; color: #5b3fa3; border-radius: 3px; padding: 0 2px; }
+  .muted { color: #61646b; font-size: 12px; } .empty { color: #61646b; text-align: center; padding: 40px 16px; }
+  button { font: inherit; font-size: 12px; border: 1px solid #ddd; background: #fff; border-radius: 7px; padding: 4px 9px; cursor: pointer; }
+</style>
+</head>
+<body>
+  <div class="h"><span class="mark"></span><b>Veil · three views</b><span class="sp"></span><button id="clear">Clear</button></div>
+  <div id="audit"></div>
+  <div id="list"><div class="empty">Send a message or attach a file on the chat site. Each turn shows what you wrote, what the site received, and what you see.</div></div>
+<script src="panel.js"></script>
+</body>
+</html>

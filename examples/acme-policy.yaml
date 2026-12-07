@@ -1,0 +1,56 @@
+# Example organisation policy for a (fictional) NBFC, "Acme Finance".
+# Only what differs from veil/policies/default.yaml is listed; the rest is inherited.
+#
+#   veil policy check examples/acme-policy.yaml --test "EMP-104233 approved GSTIN 27AAPFU0939F1ZV"
+#   VEIL_POLICY=examples/acme-policy.yaml make serve
+
+name: acme-finance
+review_threshold: 0.85          # stricter: more items go to human review
+
+types:
+  IPADDR: {action: keep}        # internal IPs in support tickets are not personal data here
+
+generalise:
+  AGE: {method: age_band, width: 5}
+
+k_anonymity:
+  k: 5
+
+ignore:
+  terms: [Acme Finance, Head Office, Collections Desk]
+  patterns: ['[a-z]+@acmefinance\.in']      # shared team mailboxes are not personal
+
+dictionaries:
+  first_names: [acme-first-names.txt]         # extra names seen in Acme's region
+
+columns:
+  - {match: '\b(branch manager|bm)\b', type: PERSON}
+
+custom:
+  - type: EMPID
+    patterns:
+      - {regex: '\bEMP-?\d{6}\b', confidence: 0.8}
+    context: [employee, emp id, staff, agent id]
+    context_confidence: 0.95
+    columns: ['(employee|agent|staff) (id|code|no)']
+    normalize: compact_upper
+    strong: true                              # an employee id on a row links name variants
+
+  - type: GSTIN
+    patterns:
+      - {regex: '\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b', confidence: 0.9}
+    validator: gstin                          # mod-36 check character; typos are not tokenised
+    columns: ['\bgst(in)?\b']
+    normalize: upper
+
+  - type: LOANREF
+    patterns:
+      - {regex: '\bACME/[A-Z]{2}/\d{4}/\d{5}\b', confidence: 0.95}
+    columns: ['loan (ref|reference)']
+    normalize: upper
+    strong: true
+
+  - type: PROJECT
+    terms: [Project Falcon, Bluebird Recovery]
+    fuzzy: 88                                 # also "Projekt Falcon"
+    confidence: 0.9
