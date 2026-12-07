@@ -135,6 +135,15 @@ async function send() {
     let i; while ((i = buf.indexOf("\n\n")) >= 0) { const ev = buf.slice(0, i); buf = buf.slice(i + 2);
       const d = ev.replace(/^data: /, ""); if (d === "[DONE]") continue; full += JSON.parse(d).t; md.textContent = full; }
   }
+  // Like ChatGPT's renderer (Dec 2026): once streamed, the reply is re-rendered as markdown, and bold text is
+  // written piece by piece, so **PERSON_001** becomes <strong>PERSON</strong><strong>_</strong><strong>001</strong>.
+  // Tables do the same in their cells.
+  const esc = x => x.replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
+  const pieces = x => x.split(/(_)/).filter(Boolean).map(p => "<strong>" + esc(p) + "</strong>").join("");
+  const para = l => l.split(/(\*\*[^*]+\*\*)/).map(g => /^\*\*.*\*\*$/.test(g) ? pieces(g.slice(2, -2)) : esc(g)).join("");
+  const first = (full.match(/\bPERSON_\d{3}\b/) || [])[0];
+  md.innerHTML = full.split("\n").map(l => "<p>" + para(l) + "</p>").join("")
+    + (first ? "<table><tr><th>Rank</th><th>Customer Name</th></tr><tr><td>1</td><td>" + pieces(first) + "</td></tr></table>" : "");
   stop.remove();
   const tools = document.createElement("div");
   const copy = document.createElement("button"); copy.dataset.testid = "copy-turn-action-button"; copy.textContent = "Copy";

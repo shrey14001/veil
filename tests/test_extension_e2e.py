@@ -114,6 +114,9 @@ def test_typed_message_redacted_and_reply_rehydrated(browser, ground_truth):
     assert "Ramesh Iyer" in shown and "+91" not in body
     assert "PERSON_0" not in shown and "Person 1" not in shown
     assert "PERSON_999" in shown  # invented token left alone, not guessed
+    # ChatGPT writes **PERSON_001** as <strong>PERSON</strong><strong>_</strong><strong>001</strong>, in text and tables
+    cell = page.eval_on_selector_all("[data-message-author-role=assistant] td", "els => els.map(e => e.innerText)")
+    assert cell and "Ramesh Iyer" in cell and not any("PERSON_" in c for c in cell)
 
 
 def test_paste_is_redacted(browser):

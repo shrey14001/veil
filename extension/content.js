@@ -386,36 +386,66 @@
   const missing = new Set();
   let fetching = false;
 
-  function rewrite(node) {
-    const cur = node.nodeValue;
-    if (!cur || node.__veilOut === cur) return;
+  // Sites render a token across several elements as often as in one text node: ChatGPT's renderer writes
+  // **PERSON_035** as <strong>PERSON</strong><strong>_</strong><strong>035</strong>. So tokens are matched
+  // on the joined text of a "run" (consecutive text nodes inside the same block: paragraph, cell, list item)
+  // and the replacement is written back over the nodes the token spans.
+  const BLOCK = "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,blockquote,dt,dd,figcaption,caption,div";
+  function runsOf(scope) {
+    const runs = [];
+    let run = null, block = null;
+    const w = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) {
+      const b = n.parentElement && n.parentElement.closest(BLOCK);
+      if (!run || b !== block) { run = []; runs.push(run); block = b; }
+      run.push(n);
+    }
+    return runs;
+  }
+  function rewriteRun(nodes) {
+    const vals = nodes.map(n => n.nodeValue || "");
+    const text = vals.join("");
+    LENIENT.lastIndex = 0;
+    if (!LENIENT.test(text)) return;
     const live = streaming();
+    const starts = [];
+    vals.reduce((o, v) => (starts.push(o), o + v.length), 0);
+    const edits = nodes.map(() => []); // per node: [from, to, replacement]
     LENIENT.lastIndex = 0;
-    if (!LENIENT.test(cur)) return;
-    LENIENT.lastIndex = 0;
-    const out = cur.replace(LENIENT, (m, type, sep, num, off) => {
-      if (/\s/.test(sep) && !(type === type.toUpperCase() || type.toLowerCase() === "person")) return m;
-      if (live && off + m.length === cur.length) return m; // may still be growing ("PERSON_01" -> "PERSON_017")
+    let m;
+    while ((m = LENIENT.exec(text))) {
+      const [tok, type, sep, num] = m, off = m.index;
+      if (/\s/.test(sep) && !(type === type.toUpperCase() || type.toLowerCase() === "person")) continue;
+      if (live && off + tok.length === text.length) continue; // may still be growing ("PERSON_01" -> "PERSON_017")
       const k = canon(type, num);
-      if (!tokenMap.has(k)) { missing.add(k); return m; }
+      if (!tokenMap.has(k)) { missing.add(k); continue; }
       const v = tokenMap.get(k);
-      return v == null ? m : v;
-    });
-    if (out !== cur) {
-      tokenText.set(node, cur);
+      if (v == null) continue;
+      let first = true;
+      for (let i = 0; i < nodes.length; i++) {
+        const a = Math.max(off, starts[i]), b = Math.min(off + tok.length, starts[i] + vals[i].length);
+        if (a >= b) continue;
+        edits[i].push([a - starts[i], b - starts[i], first ? v : ""]); // the value goes where the token starts
+        first = false;
+      }
+    }
+    edits.forEach((es, i) => {
+      if (!es.length) return;
+      const node = nodes[i], cur = vals[i];
+      let out = cur;
+      for (const [a, b, r] of es.sort((x, y) => y[0] - x[0])) out = out.slice(0, a) + r + out.slice(b);
+      if (out === cur) return;
+      if (node.__veilOut !== cur) tokenText.set(node, cur); // keep what the site wrote (tokens) for the logs
       node.__veilOut = out;
       node.nodeValue = out;
-    }
+    });
   }
   function scan(rootEl) {
     if (!settings.enabled) return;
     const scopes = rootEl.matches && rootEl.matches(site.messages) ? [rootEl] : [...(rootEl.querySelectorAll ? rootEl.querySelectorAll(site.messages) : [])];
     if (!scopes.length && rootEl.closest) { const m = rootEl.closest(site.messages); if (m) scopes.push(m); }
-    for (const s of scopes) {
-      const w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
-      let n;
-      while ((n = w.nextNode())) rewrite(n);
-    }
+    for (const s of scopes) for (const run of runsOf(s)) rewriteRun(run);
     if (missing.size && !fetching) fetchMissing();
   }
   async function fetchMissing() {
