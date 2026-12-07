@@ -109,7 +109,8 @@
   const hl = s => esc(s).replace(/\b[A-Z][A-Z0-9]{2,15}_\d{3,5}\b/g, t => `<span class="tok">${t}</span>`);
 
   // Review sheet. Resolves {ok, allow:[values], extra:[{value,type}]}. Only trusted (real user) input counts.
-  function review({ title, subtitle, entities = [], preview = "", files = [], unsupported = [] }) {
+  // refresh(extra) -> {preview?, files?}: re-redact with the user's added values so the sheet shows the effect.
+  function review({ title, subtitle, entities = [], preview = "", files = [], unsupported = [], refresh = null }) {
     return new Promise(resolve => {
       const r = ui();
       const sheet = document.createElement("div");
@@ -117,13 +118,14 @@
       const rows = entities.map((e, i) => `<tr><td><input type="checkbox" data-i="${i}" checked></td><td>${e.type}</td>
         <td>${esc(e.text)}</td><td>${hl(e.token)}</td><td class="${e.uncertain ? "unc" : ""}">${(e.confidence * 100).toFixed(0)}%${e.uncertain ? " · check" : ""}</td>
         <td class="muted">${esc(e.note || e.source)}</td></tr>`).join("");
-      const fileBlocks = files.map(f => {
+      const fileBlock = f => {
         const plan = (f.report.columns || []).map(c => `<span>${esc(c.column)}: ${c.kind === "keep-scan" ? "kept" : c.kind}${c.pii_type && c.pii_type !== "TEXT" ? " " + c.pii_type : ""}</span>`).join("");
         const counts = Object.entries(f.report.entity_counts || {}).map(([k, v]) => `${k} ${v}`).join(" · ");
         const unc = (f.report.uncertain || []).length;
         return `<div style="margin-bottom:10px"><b>${esc(f.original)}</b> → <b>${esc(f.filename)}</b> <span class="muted">(${counts || "no PII found"}${unc ? `, ${unc} low-confidence items redacted` : ""})</span>
           <div class="chips" style="margin:6px 0">${plan}</div><pre>${hl(f.preview)}</pre></div>`;
-      }).join("");
+      };
+      const fileBlocks = `<div id="files">${files.map(fileBlock).join("")}</div>`;
       const unsup = unsupported.length ? `<p class="unc">Veil cannot inspect ${unsupported.map(esc).join(", ")} (images and other binary files may contain PII). They will be removed unless you tick: <label><input type="checkbox" id="unsup"> send them anyway</label></p>` : "";
       sheet.innerHTML = `<div class="card" role="dialog" aria-modal="true"><div class="h"><span class="mark"></span><b>${esc(title)}</b></div>
         <div class="b"><p class="muted" style="margin-top:0">${esc(subtitle || "")}</p>${unsup}${fileBlocks}
@@ -133,7 +135,23 @@
         <div class="f"><span class="muted" style="margin-right:auto">Unticked items are sent as-is.</span><button id="cancel">Cancel</button><button class="p" id="ok" autofocus>Send redacted</button></div></div>`;
       r.getElementById("layer").appendChild(sheet);
       const extra = [];
+      const addBox = () => sheet.querySelector("#add");
+      async function addValue() {
+        const v = addBox().value.trim();
+        if (!v || extra.some(e => e.value === v)) return;
+        extra.push({ value: v, type: "PERSON" });
+        addBox().value = "";
+        if (!refresh) return toast(`“${esc(v)}” will be redacted.`);
+        const btn = sheet.querySelector("#addb"); btn.disabled = true; btn.textContent = "Redacting…";
+        const r = await refresh(extra.slice());
+        btn.disabled = false; btn.textContent = "Redact it";
+        if (!r) return toast(`Could not apply “${esc(v)}” — it will still be redacted when you send.`, true);
+        if (r.preview != null && sheet.querySelector("#pv")) sheet.querySelector("#pv").innerHTML = hl(r.preview);
+        if (r.files && sheet.querySelector("#files")) sheet.querySelector("#files").innerHTML = r.files.map(fileBlock).join("");
+        toast(`“${esc(v)}” is now redacted${r.hits != null ? ` (${r.hits} found)` : ""}.`);
+      }
       const finish = ok => {
+        if (ok && addBox().value.trim()) extra.push({ value: addBox().value.trim(), type: "PERSON" }); // typed but not clicked
         const allow = [...sheet.querySelectorAll("input[data-i]")].filter(c => !c.checked).map(c => entities[+c.dataset.i].text);
         const sendUnsupported = !!sheet.querySelector("#unsup")?.checked;
         sheet.remove();
@@ -142,12 +160,10 @@
       const trusted = fn => ev => { if (ev.isTrusted) fn(ev); };
       sheet.querySelector("#ok").addEventListener("click", trusted(() => finish(true)));
       sheet.querySelector("#cancel").addEventListener("click", trusted(() => finish(false)));
-      sheet.querySelector("#addb").addEventListener("click", trusted(() => {
-        const v = sheet.querySelector("#add").value.trim();
-        if (v) { extra.push({ value: v, type: "PERSON" }); sheet.querySelector("#add").value = ""; toast(`“${esc(v)}” will be redacted.`); }
-      }));
+      sheet.querySelector("#addb").addEventListener("click", trusted(() => addValue()));
       sheet.addEventListener("keydown", trusted(ev => {
-        if (ev.key === "Enter" && ev.target.id !== "add") { ev.preventDefault(); finish(true); }
+        if (ev.key === "Enter" && ev.target.id === "add") { ev.preventDefault(); ev.stopPropagation(); addValue(); return; }
+        if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
         if (ev.key === "Escape") finish(false);
       }));
       setTimeout(() => sheet.querySelector("#ok").focus(), 0);
@@ -189,7 +205,8 @@
     let r = await bg("redact", { text });
     if (r.error) { toast("Veil could not redact this text, so it was not sent: " + esc(r.error), true, 7000); return null; }
     if (settings.alwaysReview || r.uncertain > 0) {
-      const d = await review({ title, subtitle: r.uncertain ? `${r.uncertain} detection(s) are uncertain. Untick anything that is not personal data.` : "Review what will be sent.", entities: r.entities, preview: r.text });
+      const d = await review({ title, subtitle: r.uncertain ? `${r.uncertain} detection(s) are uncertain. Untick anything that is not personal data.` : "Review what will be sent.", entities: r.entities, preview: r.text,
+        refresh: async extra => { const x = await bg("redact", { text, extra }); return x.error ? null : { preview: x.text, hits: x.entities.filter(e => e.source === "user").length }; } });
       if (!d.ok) return null;
       if (d.allow.length || d.extra.length) r = await bg("redact", { text, allow: d.allow, extra: d.extra });
     }
@@ -259,9 +276,26 @@
       reports.push({ original: f.name, ...r });
       out.push(b64ToFile(r.content_b64, r.filename));
     }
+    const inspected = files.filter(f => SUPPORTED.test(f.name));
+    const redo = async extra => {   // re-redact every file with the user's added values
+      const reps = [], outs = [];
+      for (const f of inspected) {
+        const r = await bg("redactFile", { b64: await fileToB64(f), name: f.name, extra });
+        if (r.error) return null;
+        reps.push({ original: f.name, ...r }); outs.push(b64ToFile(r.content_b64, r.filename));
+      }
+      return { reps, outs };
+    };
+    let latest = null;
     const d = await review({ title: `Attach ${files.length} file(s) — redacted`, subtitle: "Only the redacted copy below is uploaded. The original never leaves your device.",
-      files: reports, unsupported: unsupported.map(f => f.name) });
+      files: reports, unsupported: unsupported.map(f => f.name),
+      refresh: async extra => { const x = await redo(extra); latest = x && { ...x, n: extra.length }; return x && { files: x.reps }; } });
     if (!d.ok) return null;
+    if (d.extra.length) {   // make sure the uploaded copies include every value the user added
+      if (!latest || latest.n !== d.extra.length) latest = await redo(d.extra); // e.g. a value typed but not yet applied
+      if (!latest) { toast("Veil could not apply the values you added, so nothing was attached.", true, 7000); return null; }
+      out.splice(0, out.length, ...latest.outs);
+    }
     if (d.sendUnsupported) out.push(...unsupported);
     const approved = out.map(f => ({ name: f.name, size: f.size }));
     pendingFiles.push(...approved.map(a => a.name));

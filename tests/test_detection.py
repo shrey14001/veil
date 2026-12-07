@@ -113,3 +113,13 @@ def test_dataframe_plan(session):
     # all three spellings of Ramesh Iyer collapse to one token (record linkage via customer id / phone)
     assert red.loc[:2, "Customer Name"].nunique() == 1
     assert pd.api.types.is_numeric_dtype(red["Overdue Amount (INR)"])
+
+
+def test_company_names_are_not_people(tmp_path):
+    import veil
+    from veil.audit import JsonlSink
+
+    s = veil.Session(vault_path=tmp_path / "v.db", sink=JsonlSink(tmp_path / "l"))
+    r = s.redact_text("Vendors: Anand Ltd, Ganesh Group and Karan Pvt. Ltd. Contact Ramesh Iyer.")
+    assert "Anand Ltd" in r.text and "Ganesh Group" in r.text and "Karan Pvt" in r.text
+    assert "Ramesh Iyer" not in r.text

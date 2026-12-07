@@ -117,7 +117,8 @@ function veilDetectSite() {
   const site = veilDetectSite();
   if (!site) return;
   let enabled = true;
-  const approved = []; // {name, size} of uploads Veil produced
+  const approved = []; // {name, size, until} of uploads Veil produced
+  const APPROVAL_MS = 15 * 60 * 1000; // sites retry slow uploads: the same redacted copy may go up more than once
   const pending = new Map();
   let seq = 0;
 
@@ -125,7 +126,11 @@ function veilDetectSite() {
   window.addEventListener("message", ev => {
     if (ev.source !== window || !ev.data || ev.data.__veil !== "to-main") return;
     const d = ev.data;
-    if (d.type === "approveUploads") { approved.push(...d.files); toContent({ type: "uploadsApproved", id: d.id }); }
+    if (d.type === "approveUploads") {
+      const until = Date.now() + APPROVAL_MS;
+      approved.push(...d.files.map(f => ({ ...f, until })));
+      toContent({ type: "uploadsApproved", id: d.id });
+    }
     if (d.type === "enabled") enabled = d.enabled;
     if (d.type === "redactSlotsResult" && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
   });
@@ -155,10 +160,11 @@ function veilDetectSite() {
   function uploadAllowed(body) {
     const files = body instanceof Blob ? [body]
       : body instanceof FormData ? [...body.values()].filter(v => v instanceof Blob) : [];
+    const now = Date.now();
+    for (let i = approved.length - 1; i >= 0; i--) if (approved[i].until < now) approved.splice(i, 1);
     for (const f of files) {
       const name = f.name;
-      const i = approved.findIndex(a => (name ? a.name === name : true) && a.size === f.size);
-      if (i >= 0) { approved.splice(i, 1); continue; }
+      if (approved.some(a => (name ? a.name === name : true) && a.size === f.size)) continue;
       toContent({ type: "blockedUpload", name: name || `${f.size} bytes` });
       return false;
     }

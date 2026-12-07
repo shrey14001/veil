@@ -39,8 +39,20 @@ def ner_available(policy=None) -> bool:
     return _backend(policy).available
 
 
+# A trailing company word makes it an organisation, not a person ("Anand Ltd", "Ganesh Group").
+ORG_SUFFIXES = {
+    "ltd", "limited", "pvt", "private", "llp", "llc", "inc", "incorporated", "corp", "corporation", "co", "company",
+    "group", "holdings", "industries", "enterprises", "traders", "trading", "associates", "partners", "solutions",
+    "technologies", "tech", "systems", "services", "consultants", "consulting", "ventures", "exports", "imports",
+    "logistics", "labs", "plc", "gmbh", "foundation", "trust", "bank", "finance", "capital", "infra", "motors",
+}
+
+
 def is_plausible_name(s: str, policy=None) -> bool:
     s = s.strip()
+    tail = re.split(r"[\s,&-]+", s.rstrip(". ").lower())
+    if len(tail) >= 2 and tail[-1] in ORG_SUFFIXES:
+        return False
     if not s or any(ch.isdigit() for ch in s) or len(s) < 3 or len(s) > 60:
         return False
     d = _dicts(policy)

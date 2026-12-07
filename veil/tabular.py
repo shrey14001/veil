@@ -103,6 +103,8 @@ def profile(df: pd.DataFrame, policy: Policy | None = None) -> list[ColumnPlan]:
                 plan = ColumnPlan(col, kind, t, f"header '{col}'")
                 break
         numeric = pd.api.types.is_numeric_dtype(df[col])
+        if vtype == "PERSON" and pol.not_person_headers.search(h):
+            vtype = None  # an organisation / product / category column: name-like values are not people
         if plan is None and vtype and vfrac >= 0.6 and not (numeric and vtype == "PERSON"):
             if vtype == "PERSON":
                 uniq = df[col].nunique(dropna=True)

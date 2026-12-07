@@ -162,3 +162,36 @@ def test_server_exposes_policy_and_token_types():
     assert "PERSON" in h["token_types"] and h["policy"]
     d = c.get("/v1/policy").json()
     assert {r["type"] for r in d["recognizers"]} >= {"AADHAAR", "PHONE"}
+
+
+def test_organisation_column_is_not_people(tmp_path):
+    """Company names often look like people ("Mehta Traders"); a column headed Organization is not PII."""
+    import pandas as pd
+    from veil.tabular import profile
+
+    orgs = ["Mehta Traders", "Ravi Kumar Associates", "Sharma Logistics", "Iyer Holdings", "Patel Exports"] * 20
+    df = pd.DataFrame({"Document_ID": [f"DOC{i:04d}" for i in range(100)], "Organization": orgs,
+                       "Customer Name": ["Ramesh Iyer", "Priya Nair", "Arjun Verma", "Kavita Rao", "Rohan Mehta"] * 20})
+    plan = {p.column: p for p in profile(df)}
+    assert plan["Organization"].kind != "tokenise"
+    assert plan["Customer Name"].kind == "tokenise" and plan["Customer Name"].pii_type == "PERSON"
+
+
+def test_redact_file_endpoint_applies_values_the_user_added():
+    import io
+    import json as _json
+
+    import pandas as pd
+    from fastapi.testclient import TestClient
+
+    from veil.server.app import app
+
+    buf = io.BytesIO()
+    pd.DataFrame({"Ticket": ["T1", "T2"], "Comment": ["Escalated by Project Falcon team", "Falcon renewal pending"]}).to_csv(buf, index=False)
+    c = TestClient(app)
+    r = c.post("/v1/redact-file", files={"file": ("t.csv", buf.getvalue())},
+               data={"site": "test-extra", "extra": _json.dumps([{"value": "Project Falcon", "type": "PERSON"}])})
+    assert r.status_code == 200
+    import base64
+    out = base64.b64decode(r.json()["content_b64"]).decode()
+    assert "Project Falcon" not in out

@@ -93,8 +93,9 @@ columns:
   - {match: '\b(note|notes|comment|comments|remark|remarks|complaint|feedback|description|message|summary|details|narrative|history)\b', action: scan}
   - {match: '\b(name|customer|client|borrower|contact person|nominee|guarantor|manager|rm|agent|owner|spouse|father|mother|handled by|assigned to|relationship manager)\b', type: PERSON}
 
-# Headers that are never people even if they say "customer"/"manager" (e.g. "Customer Segment").
-not_person_headers: '\b(product|company|bank|branch|city|state|region|scheme|plan|status|type|category|segment|zone|area|district|month|file|sheet|item)\b'
+# Headers that are never people even if they say "customer"/"manager" (e.g. "Customer Segment"), and
+# columns of organisations: company names often look like person names ("Mehta & Sons").
+not_person_headers: '\b(product|company|companies|organi[sz]ations?|org|employer|vendor|supplier|firm|institution|agency|department|dept|brand|merchant|business|bank|branch|city|state|region|scheme|plan|status|type|category|segment|zone|area|district|month|file|sheet|item)\b'
 
 # Kept columns that count as quasi-identifiers for the k-anonymity check.
 quasi_identifiers: '\b(city|state|region|zone|gender|sex|age band|age_band|pincode|occupation|district)\b'

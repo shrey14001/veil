@@ -116,8 +116,11 @@ def redact(req: RedactReq):
 
 
 @app.post("/v1/redact-file")
-async def redact_file(file: UploadFile = File(...), site: str = Form("chatgpt")):
+async def redact_file(file: UploadFile = File(...), site: str = Form("chatgpt"), extra: str = Form("[]")):
     s = ext_session(site)
+    for ev in json.loads(extra or "[]"):  # "Missed something?" values from the review sheet
+        if str(ev.get("value", "")).strip():
+            s.redactor.add_user_value(str(ev["value"]).strip(), ev.get("type", "PERSON"))
     data = await file.read()
     if kind_of(file.filename) == "unsupported":
         raise HTTPException(415, f"Veil cannot inspect {file.filename}")

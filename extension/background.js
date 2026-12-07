@@ -79,6 +79,7 @@ async function handle(msg, sender) {
       const fd = new FormData();
       fd.append("file", new Blob([b64ToBytes(msg.b64)]), msg.name);
       fd.append("site", msg.site);
+      fd.append("extra", JSON.stringify(msg.extra || []));
       return companion("/v1/redact-file", { method: "POST", body: fd });
     }
     case "tokens": return post("/v1/tokens", { tokens: msg.tokens, site: msg.site });
