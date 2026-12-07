@@ -1,7 +1,7 @@
 """A dependency-free OpenAI-compatible chat client (httpx), for providers such as Gemini.
 
     client = ChatClient("https://generativelanguage.googleapis.com/v1beta/openai", api_key)
-    client.chat.completions.create(model="gemini-2.5-flash", messages=[...], tools=[...])  # -> dict
+    client.chat.completions.create(model="gemini-3.5-flash-lite", messages=[...], tools=[...])  # -> dict
 
 It has the same call shape as `openai.OpenAI`, so `veil.wrap_openai_compatible` wraps either one.
 """
@@ -13,7 +13,7 @@ import time
 import httpx
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
-GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
+GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 
 class ChatAPIError(RuntimeError):

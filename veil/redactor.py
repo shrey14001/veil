@@ -157,6 +157,12 @@ class Redactor:
         cands = self._known(text) + find_patterns(text, pol) + detect_people(text, use_ner=use_ner, policy=pol)
         cands = [c for c in cands if c.text.strip().lower() not in self.allow_values and not pol.is_ignored(c.text)
                  and (c.source in ("known", "user") or pol.enabled(c.type))]
+        # A name inside a longer name is part of it: "Rohan" (a known customer's first name) must not win over
+        # "Rohan Sharma" and leave "Sharma" in the clear. The longer span is registered and linked on its merits.
+        people = [c for c in cands if c.type == "PERSON"]
+        cands = [c for c in cands if not (c.type == "PERSON" and any(
+            p is not c and p.start <= c.start and c.end <= p.end and (p.end - p.start) > (c.end - c.start)
+            for p in people))]
         # Prefer: higher confidence, then policy priority, then longer span, then known-value matches.
         cands.sort(key=lambda e: (-e.confidence, -e.priority, -(e.end - e.start), e.source != "known"))
         taken: list[tuple[int, int]] = list(protected)

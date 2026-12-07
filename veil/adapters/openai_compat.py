@@ -4,7 +4,7 @@ Duck-typed: anything with `client.chat.completions.create(messages=[...])` works
 `openai` package and the dependency-free `veil.adapters.http_chat.ChatClient`.
 
     client = veil.wrap_openai_compatible(veil.gemini_client(), session, token_space_tools={"run_python"})
-    resp = client.chat.completions.create(model="gemini-2.5-flash", messages=[...])
+    resp = client.chat.completions.create(model="gemini-3.5-flash-lite", messages=[...])
 
 Same contract as the Anthropic wrapper: redact every message (system, user, assistant, tool results and
 tool-call arguments), guard the exact request, call, re-hydrate the reply (text and tool-call arguments,

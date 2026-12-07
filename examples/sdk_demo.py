@@ -8,7 +8,7 @@ Act 2  @session.protect: the same protection for any function or agent framework
 Act 3  the egress guard: a developer bug that would leak is stopped before the request leaves
 Act 4  the analyst agent on a spreadsheet: the model writes pandas code, the code runs locally on tokens
 
-With ANTHROPIC_API_KEY set, Acts 1 and 4 call Claude; with only GEMINI_API_KEY, Act 4 uses Gemini.
+With ANTHROPIC_API_KEY set, Acts 1 and 4 call Claude; with only GEMINI_API_KEY, they call Gemini.
 Without a key, a stand-in model records exactly what it receives (clearly labelled), so the demo runs offline.
 Uses a fresh vault in a temp folder so tokens start at _001 (pass --keep to use ~/.veil instead).
 All data is synthetic.
@@ -73,26 +73,36 @@ class SpyModel:
 
 
 def main() -> None:
-    print(f"{B}Veil SDK demo{END}  {DIM}model: {'Claude ' + MODEL if HAS_CLAUDE else 'offline stand-in (no API key set)'}"
-          f"  · vault: {os.environ.get('VEIL_HOME', '~/.veil')}{END}")
+    from veil.adapters.http_chat import GEMINI_DEFAULT_MODEL
+    gem_model = os.environ.get("VEIL_GEMINI_MODEL", GEMINI_DEFAULT_MODEL)
+    who = f"Claude {MODEL}" if HAS_CLAUDE else f"Gemini {gem_model}" if HAS_GEMINI else "offline stand-in (no API key set)"
+    print(f"{B}Veil SDK demo{END}  {DIM}model: {who}  · vault: {os.environ.get('VEIL_HOME', '~/.veil')}{END}")
     session = veil.Session()
 
     # ------------------------------------------------------------------ Act 1
-    act(1, "Wrap any Claude client in one line", "client = veil.wrap_anthropic(Anthropic(), session)")
-    if HAS_CLAUDE:
-        from anthropic import Anthropic
-        raw = Anthropic()
-    else:
-        raw = SpyModel()
-    client = veil.wrap_anthropic(raw, session)
     prompt = ("Draft a short, polite reminder to Ramesh Iyer (mobile 98765 43210, ramesh.iyer@example.com, "
               "PAN ABCPI1234K) about his overdue EMI. Ask him to call back.")
-    show("What the developer wrote", prompt)
-    resp = client.messages.create(model=MODEL, max_tokens=400, messages=[{"role": "user", "content": prompt}])
-    sent = client.last_request["messages"][0]["content"]
+    if HAS_GEMINI and not HAS_CLAUDE:
+        act(1, "Wrap any LLM client in one line", "client = veil.wrap_openai_compatible(veil.gemini_client(), session)")
+        client = veil.wrap_openai_compatible(veil.gemini_client(), session)
+        show("What the developer wrote", prompt)
+        resp = client.chat.completions.create(model=gem_model, messages=[{"role": "user", "content": prompt}])
+        reply = resp["choices"][0]["message"]["content"] or ""
+    else:
+        act(1, "Wrap any Claude client in one line", "client = veil.wrap_anthropic(Anthropic(), session)")
+        if HAS_CLAUDE:
+            from anthropic import Anthropic
+            raw = Anthropic()
+        else:
+            raw = SpyModel()
+        client = veil.wrap_anthropic(raw, session)
+        show("What the developer wrote", prompt)
+        resp = client.messages.create(model=MODEL, max_tokens=400, messages=[{"role": "user", "content": prompt}])
+        reply = resp.content[0].text
+    sent = client.last_request["messages"][-1]["content"]
     sent = sent if isinstance(sent, str) else " ".join(b.get("text", "") for b in sent)
     show("What the API actually received", sent, CYN)
-    show("What the developer gets back", resp.content[0].text, GRN)
+    show("What the developer gets back", reply, GRN)
 
     # ------------------------------------------------------------------ Act 2
     act(2, "Any other agent or framework: one decorator", "@session.protect  — redact inputs, guard, re-hydrate output")

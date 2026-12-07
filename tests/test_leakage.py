@@ -137,3 +137,15 @@ def test_vault_persists_and_namespaces_isolate(tmp_path):
     assert veil.Session(vault=v2, sink=JsonlSink(tmp_path / "l")).rehydrate_text(t).text == "Ramesh Iyer"
     v3 = veil.Vault(tmp_path / "v.db", namespace="b")
     assert veil.Session(vault=v3, sink=JsonlSink(tmp_path / "l")).rehydrate_text(t).text == t
+
+
+def test_known_first_name_does_not_split_a_new_full_name(tmp_path):
+    """'Rohan' belongs to a known customer; 'Rohan Sharma' is someone new. The surname must not leak,
+    and the new person must not be merged into the known one."""
+    s = veil.Session(vault_path=tmp_path / "v.db", sink=JsonlSink(tmp_path / "l"))
+    known = s.redact_text("Customer Rohan Mehta paid on time.").text
+    r = s.redact_text("Customer Name: Rohan Sharma\nEmail: rohan.sharma@example.com")
+    assert "Sharma" not in r.text and "Rohan" not in r.text
+    new_tok = next(e.token for e in r.entities if e.type == "PERSON")
+    assert new_tok not in known
+    assert s.rehydrate_text(r.text).text.startswith("Customer Name: Rohan Sharma")

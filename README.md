@@ -26,7 +26,7 @@ so the product works with nothing else installed.
 Real model, either one, set before `make serve`:
 
 * Claude: `export ANTHROPIC_API_KEY=...` (model `claude-opus-5-5`, change with `VEIL_MODEL`).
-* Gemini, free key from https://aistudio.google.com/apikey: `export GEMINI_API_KEY=...` (model `gemini-2.5-flash`,
+* Gemini, free key from https://aistudio.google.com/apikey: `export GEMINI_API_KEY=...` (model `gemini-3.5-flash-lite`,
   change with `VEIL_GEMINI_MODEL`). Uses Gemini's OpenAI-compatible endpoint; no extra package needed.
 
 If both are set Claude is used; `VEIL_PROVIDER=gemini` forces Gemini. Without a key the demo runs a clearly-labelled
@@ -93,7 +93,7 @@ blocking a leak, the analyst agent on the sample spreadsheet; runs offline, or o
   Tools that compute on tokenised data go in `token_space_tools={"run_python"}`.
 * OpenAI-style APIs (OpenAI, Gemini, Ollama, vLLM): `veil.wrap_openai_compatible(client, session)`. For Gemini
   without extra packages: `veil.wrap_openai_compatible(veil.gemini_client(), session)` then
-  `client.chat.completions.create(model="gemini-2.5-flash", messages=[...])`.
+  `client.chat.completions.create(model="gemini-3.5-flash-lite", messages=[...])`.
 * Any other provider: decorate any function:
 
 ```python

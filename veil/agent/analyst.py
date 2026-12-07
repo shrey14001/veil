@@ -299,7 +299,7 @@ class ChatAnalyst(Analyst):
     """The same analyst on any OpenAI-compatible chat API (Gemini, OpenAI, Ollama, vLLM...).
 
         from veil.adapters.http_chat import gemini_client
-        a = ChatAnalyst.from_file("data/customers.xlsx", client=gemini_client(), model="gemini-2.5-flash")
+        a = ChatAnalyst.from_file("data/customers.xlsx", client=gemini_client(), model="gemini-3.5-flash-lite")
 
     Data handling is identical: the model gets the schema + 5 tokenised rows, its code runs locally on the
     tokenised table, and every request goes through `wrap_openai_compatible` (redact, guard, log).
